@@ -472,16 +472,10 @@ function todaySelection() {
       el('p', { class: 'sub' }, `${fmt.n(rs.length)} of ${fmt.n(rows.length)} articles in ${cr.source}, saved ${cr.file_date}. Columns as in the report. Click a row for the article; Esc leaves full screen.`)), rs.length ? btn : null),
       bar, msg, tbl);
     crBox.append(sec); });
-  const table = dataTable({ rows, sort: { k: 'rev', dir: -1 }, pageSize: 100, onRow: (r) => { SEL.code = r.code; store.set('sel', SEL); render(); }, cols: [
-    { h: 'Article', key: 'name', f: artCell }, { h: 'Shelf price today', key: 'price', num: 1, f: (r) => fmt.kz(r.price) },
-    { h: 'Margin after IVA', key: 'm_now', num: 1, f: (r) => r.m_now == null ? '–' : el('span', { class: r.m_now < 0 ? 'down' : '' }, fmt.pct(r.m_now, 1, false)) },
-    { h: 'Revenue, 52 wks', key: 'rev', num: 1, f: (r) => fmt.usd(r.rev) }, { h: 'Stores', key: 'stores', num: 1, f: (r) => fmt.n(r.stores) },
-    { h: 'Price moved, 26 wks', key: 'repriced', num: 1, f: (r) => r.repriced == null ? '–' : fmt.pct(r.repriced) },
-    { h: 'Status', key: 'shelf', f: (r) => r.shelf ? pill('On shelf', 'ok') : pill('Not on shelf', 'bad') }] });
   return el('div', { style: 'display:grid;gap:18px' },
     el('div', { class: 'kpis' }, kpi('Articles', fmt.n(rows.length), `${fmt.n(rows.filter((s) => s.shelf).length)} on the shelf`), kpi('Revenue, 52 weeks', fmt.usd(rev), 'with IVA, as recorded'),
       kpi('Margin after IVA', rev ? fmt.pct(gp / rev * 100, 1, false) : '–', 'at today’s price and cost, sales-weighted'), kpi('Sold below cost', fmt.n(below), 'articles in this selection', below ? 'down' : '')),
-    crBox, card('Articles today', 'Click an article to see its price history', table));
+    crBox);
 }
 function todayArticle(s) {
   const wrap = el('div', { style: 'display:grid;gap:18px' });
