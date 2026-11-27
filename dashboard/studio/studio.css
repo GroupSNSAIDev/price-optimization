@@ -288,3 +288,18 @@ table.t .muted { color: var(--muted); font-size: 12px; }
 .lock-card p { margin: 0; color: var(--muted); font-size: 13px; }
 .lock-card .btn { justify-content: center; padding: 10px 14px; }
 .lock-err { color: var(--bad); font-size: 13px; min-height: 18px; }
+
+/* import cost report table (report's own columns, grouped Fresmart / Sakidila) */
+.xr-wrap { overflow: auto; max-height: 620px; border: 1px solid var(--line); border-radius: 12px; }
+.xr { border-collapse: separate; border-spacing: 0; font-size: 12px; min-width: 100%; }
+.xr th, .xr td { padding: 7px 10px; border-bottom: 1px solid var(--line-2); white-space: nowrap; text-align: left; background: var(--panel); }
+.xr th { white-space: pre-line; font-size: 11px; font-weight: 700; color: var(--ink-2); position: sticky; top: 30px; z-index: 2; background: var(--plum-50); vertical-align: bottom; }
+.xr tr.xr-groups th { top: 0; height: 30px; box-sizing: border-box; text-align: left; color: #fff; font-size: 11.5px; letter-spacing: .02em; }
+.xr .xr-g0 { background: var(--ink-2); } .xr .xr-g1 { background: var(--plum); } .xr .xr-g2 { background: var(--navy); } .xr .xr-g3 { background: var(--gold-400); color: #3B2300; } .xr .xr-g4 { background: var(--muted); }
+.xr .num { text-align: right; font-variant-numeric: tabular-nums; }
+.xr td.down { color: var(--bad); font-weight: 600; }
+.xr tbody tr { cursor: pointer; } .xr tbody tr:hover td { background: var(--plum-50); }
+.xr .xr-stick0 { position: sticky; left: 0; z-index: 1; } .xr .xr-stick1 { position: sticky; left: 64px; z-index: 1; max-width: 260px; overflow: hidden; text-overflow: ellipsis; border-right: 1px solid var(--line); }
+.xr th.xr-stick0, .xr th.xr-stick1 { z-index: 3; }
+.xr .xr-stick0 { min-width: 64px; max-width: 64px; box-sizing: border-box; }
+.xr td { max-width: 230px; overflow: hidden; text-overflow: ellipsis; }

@@ -334,10 +334,50 @@ V.today = () => {
   draw();
   return [head('Step 2', 'Today’s price', 'Where each article stands today: shelf price, cost, margin after IVA, sales and its price history.'), filter, box];
 };
+/* import cost report (scripts/import_cost_report.py): ZCDC = Fresmart, VNCS = Sakidila wholesale; columns keep the report's own names */
+let CR;
+function loadCR() { return CR !== undefined ? Promise.resolve(CR) : getJSON('data/cost_report.json').then((j) => { j.by = new Map(j.rows.map((r) => [String(r[0]), Object.fromEntries(j.columns.map((c, i) => [c, r[i]]))])); CR = j; return j; }).catch(() => { CR = null; return null; }); }
+const crName = (c) => c.replace(/\s*\n\s*/g, '\n').trim();
+function crVal(c, v) {
+  if (v == null || v === '') return '–';
+  if (CR.pct.includes(c)) return typeof v === 'number' ? fmt.pct(v * 100, 1, false) : v;
+  if (typeof v !== 'number') return String(v).trim();
+  return /STK|ON_WAY/.test(c) ? fmt.n(v, Math.abs(v) < 100 && v % 1 ? 1 : 0) : fmt.n(v, 0);
+}
+function crTable(rows) {
+  const c = CR.columns;
+  const thead = el('thead', {}, el('tr', { class: 'xr-groups' }, CR.groups.map(([g, n], i) => el('th', { colspan: n, class: 'xr-g' + i }, g))),
+    el('tr', {}, c.map((h, i) => el('th', { class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (typeof rows[0]?.[h] === 'number' || CR.pct.includes(h) ? 'num' : '') }, crName(h)))));
+  const tbody = el('tbody', {}, rows.map((r) => el('tr', { onclick: () => { SEL.code = String(r['Article Code']); store.set('sel', SEL); render(); } },
+    c.map((h, i) => el('td', { class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (typeof r[h] === 'number' ? 'num' : '') + (/REMARK/.test(h) && /NO STOCK/.test(r[h] || '') ? ' down' : '') }, crVal(h, r[h]))))));
+  return el('div', { class: 'xr-wrap' }, el('table', { class: 'xr' }, thead, tbody));
+}
+function crCard(s) {
+  const box = el('div', {});
+  loadCR().then((cr) => {
+    if (!cr) { box.append(el('p', { class: 'note' }, 'No import cost report loaded (run scripts/import_cost_report.py).')); return; }
+    const r = cr.by.get(s.code);
+    if (!r) { box.append(card('Import cost report', `${cr.source}, ${cr.file_date}`, el('p', { class: 'note' }, 'This article is not in the import cost report.'))); return; }
+    const block = (title, sub, keys, tone) => card(title, sub, el('div', { class: 'kpis' }, keys.map(([k, label, note]) => kpi(label, crVal(k, r[k]), note || crName(k).replace('\n', ' '), tone && tone(k, r[k])))));
+    const stockTone = (k, v) => /REMARK/.test(k) && /NO STOCK/.test(v || '') ? 'down' : '';
+    box.append(el('div', { style: 'display:grid;gap:18px' },
+      block('Fresmart pricing (ZCDC)', `From ${cr.source}, saved ${cr.file_date}`, [['ZCDC\nC.P', 'Cost price (C.P)'], ['ZCDC\nS.P', 'Selling price (S.P)', `shelf price in Azure ${fmt.kz(s.price)}${s.price_date ? ' on ' + s.price_date : ''}`], ['ZCDC\nGP%', 'GP%'],
+        ['ZCDC\nSTK', 'Latest stock'], ['ZNCS\nSTK REMARK', 'Stock remark'], ['FM\nON_WAY', 'Upcoming stock (on the way)']], stockTone),
+      block('Sakidila pricing (VNCS)', 'Wholesale', [['VNCS\nC.P', 'Cost price (C.P)'], ['VNCS\nS.P', 'Selling price (S.P)'], ['VNCS\nGP%', 'GP%'],
+        ['VNCS \nSTK', 'Latest stock'], ['VNCS\nSTK REMARK', 'Stock remark'], ['TT\nON_WAY', 'Upcoming stock (on the way)']], stockTone),
+      block('Comparison and action', 'As given in the report', cr.compare.map((k) => [k, crName(k).replace('\n', ' ')])),
+      card('Article in the report', `${r.Sheet || ''}`, el('div', { class: 'kpis' }, ['CTN Pack', 'Article Type', 'Import/Local', 'HS CODE', 'ACTIVE(Y/N)', 'BRAND', 'IVA', 'Purchase Group', 'Merch-Category'].map((k) => kpi(k, crVal(k, r[k]), ''))))));
+  });
+  return box;
+}
 function todaySelection() {
   const rows = SKUS.filter((s) => inSel(s));
   const rev = d3.sum(rows, (s) => s.rev), gp = d3.sum(rows, (s) => s.rev * (s.m_now || 0) / 100);
   const below = rows.filter((s) => s.m_now != null && s.m_now < 0).length;
+  const crBox = el('div', {});
+  loadCR().then((cr) => { if (!cr) return; const rs = rows.filter((s) => cr.by.has(s.code)).sort((a, b) => b.rev - a.rev).map((s) => cr.by.get(s.code));
+    crBox.append(card('Import cost report: Fresmart (ZCDC) and Sakidila (VNCS)', `${fmt.n(rs.length)} of ${fmt.n(rows.length)} articles in ${cr.source}, saved ${cr.file_date}. Columns as in the report; scroll sideways. Click a row for the article.`,
+      rs.length ? crTable(rs) : el('p', { class: 'note' }, 'None of these articles is in the report.'))); });
   const table = dataTable({ rows, sort: { k: 'rev', dir: -1 }, pageSize: 100, onRow: (r) => { SEL.code = r.code; store.set('sel', SEL); render(); }, cols: [
     { h: 'Article', key: 'name', f: artCell }, { h: 'Shelf price today', key: 'price', num: 1, f: (r) => fmt.kz(r.price) },
     { h: 'Margin after IVA', key: 'm_now', num: 1, f: (r) => r.m_now == null ? '–' : el('span', { class: r.m_now < 0 ? 'down' : '' }, fmt.pct(r.m_now, 1, false)) },
@@ -347,7 +387,7 @@ function todaySelection() {
   return el('div', { style: 'display:grid;gap:18px' },
     el('div', { class: 'kpis' }, kpi('Articles', fmt.n(rows.length), `${fmt.n(rows.filter((s) => s.shelf).length)} on the shelf`), kpi('Revenue, 52 weeks', fmt.usd(rev), 'with IVA, as recorded'),
       kpi('Margin after IVA', rev ? fmt.pct(gp / rev * 100, 1, false) : '–', 'at today’s price and cost, sales-weighted'), kpi('Sold below cost', fmt.n(below), 'articles in this selection', below ? 'down' : '')),
-    card('Articles today', 'Click an article to see its price history', table));
+    crBox, card('Articles today', 'Click an article to see its price history', table));
 }
 function todayArticle(s) {
   const wrap = el('div', { style: 'display:grid;gap:18px' });
@@ -358,6 +398,7 @@ function todayArticle(s) {
     el('div', { class: 'kpis' }, kpi('Shelf price today', fmt.kz(s.price), `${fmt.n(s.stores)} stores priced`), kpi('Margin after IVA', fmt.pct(s.m_now, 1, false), 'sales minus IVA minus cost', s.m_now < 0 ? 'down' : ''),
       kpi('Revenue, 52 weeks', fmt.usd(s.rev), `gross profit ${fmt.usd(s.gp_now)}`), kpi('Units, next 52 weeks', fmt.n(s.units), 'forecast at today’s price'),
       kpi('Price moved, 26 weeks', s.repriced == null ? '–' : fmt.pct(s.repriced), 'regular price, last 4 weeks vs 14-26 weeks ago'), kpi('Stock-out weeks', s.stockout == null ? '–' : fmt.pct(s.stockout, 1, false), 'of store-weeks, last 13')),
+    crCard(s),
     card('Price history', 'Regular shelf price, the average price customers paid, and the cost (with IVA), per sales pack; Jan 2024 to today', priceBox,
       el('div', { class: 'legend' }, el('span', {}, el('i', { style: 'background:var(--plum)' }), 'Regular shelf price'), el('span', {}, el('i', { style: 'background:var(--navy)' }), 'Price paid (after markdowns)'), el('span', {}, el('i', { style: 'background:var(--gold-400)' }), 'Cost with IVA'))),
     card('Units sold per week', 'Chain total, all stores', unitBox),
