@@ -55,9 +55,9 @@ def main():
         d[c] = d[c].map(lambda v: str(int(v)) if isinstance(v, (int, float)) and v == v else v)
     d.to_parquet(ROOT / "clean" / "allsku" / "cost_report.parquet", index=False)
     stamp = datetime.fromtimestamp(path.stat().st_mtime).strftime("%d %b %Y")
-    out = {"source": path.name, "file_date": stamp, "columns": cols, "pct": sorted(PCT),
-           "groups": [["Article", 4], ["Fresmart (ZCDC)", len(FRESMART)], ["Sakidila (VNCS)", len(SAKIDILA)], ["Comparison and action", len(COMPARE)],
-                      ["Article details", len(ARTICLE) - 4]],
+    table = ARTICLE[:4] + ["IVA"] + FRESMART + SAKIDILA + COMPARE   # the table; the other article columns stay for the article panel
+    out = {"source": path.name, "file_date": stamp, "columns": cols, "table": table, "pct": sorted(PCT),
+           "groups": [["Article", 5], ["Fresmart (ZCDC)", len(FRESMART)], ["Sakidila (VNCS)", len(SAKIDILA)], ["Comparison and action", len(COMPARE)]],
            "fresmart": FRESMART, "sakidila": SAKIDILA, "compare": COMPARE,
            "rows": json.loads(d.drop(columns="Sheet").to_json(orient="values", double_precision=4))}
     (OUT / "cost_report.json").write_text(json.dumps(out, separators=(",", ":")), encoding="utf-8")

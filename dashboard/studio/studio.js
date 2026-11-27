@@ -345,7 +345,7 @@ function crVal(c, v) {
   return /STK|ON_WAY/.test(c) ? fmt.n(v, Math.abs(v) < 100 && v % 1 ? 1 : 0) : fmt.n(v, 0);
 }
 function crTable(rows) {
-  const c = CR.columns;
+  const c = CR.table || CR.columns;
   const thead = el('thead', {}, el('tr', { class: 'xr-groups' }, CR.groups.map(([g, n], i) => el('th', { colspan: n, class: 'xr-g' + i }, g))),
     el('tr', {}, c.map((h, i) => el('th', { class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (typeof rows[0]?.[h] === 'number' || CR.pct.includes(h) ? 'num' : '') }, crName(h)))));
   const tbody = el('tbody', {}, rows.map((r) => el('tr', { onclick: () => { SEL.code = String(r['Article Code']); store.set('sel', SEL); render(); } },
