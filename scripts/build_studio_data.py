@@ -12,8 +12,13 @@ Writes dashboard/studio/data/:
 Money in US dollars at 1,050 Kz, gross profit after IVA.
 
 Run after the pipeline, allsku_checks.py and allsku_event_check.py:  python scripts/build_studio_data.py
+Selected articles only (clean/allsku/import_selection.parquet: imported KVIs, Fast and Medium movers, with today's Azure
+shelf price):  python scripts/build_studio_data.py --selection
+  Articles whose shelf price moved since the plan was built keep today's price and no recommendation ("Re-price"):
+  the plan's change was set against the old price. Chain-level plan analytics (scenarios, frontier, store test) stay whole-chain.
 """
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +28,38 @@ ROOT = Path(__file__).resolve().parents[1]
 CL, A = ROOT / "clean" / "allsku", ROOT / "analysis" / "allsku"
 OUT = ROOT / "dashboard" / "studio" / "data"
 FX = 1050.0
+SELECTION = "--selection" in sys.argv
+MOVED_TOL = 0.5   # Kz: a shelf price further than this from the plan's "today" price has moved since the plan
+
+
+def price_list():
+    """the plan's price list; in selection mode only the selected articles, re-based on today's shelf price"""
+    pl = pd.read_parquet(CL / "price_list.parquet")
+    if not SELECTION:
+        return pl
+    sel = pd.read_parquet(CL / "import_selection.parquet").set_index("Code")
+    pl = pl[pl.Code.isin(sel.index)].copy()
+    now = pl.Code.map(sel.Shelf_Price_KZ)
+    moved = (now - pl.Shelf_Price_KZ).abs() > MOVED_TOL
+    k = (now / pl.Shelf_Price_KZ).where(moved, 1.0)
+    pl["Plan_Shelf_Price_KZ"] = pl.Shelf_Price_KZ
+    pl["P"] = pl.P * k
+    pl.loc[moved, "Margin_now_%"] = ((pl.P - pl.C) / pl.P * 100)[moved]
+    pl.loc[moved, "GP_now"] = (pl.Units_now * (pl.P - pl.C))[moved]
+    for c in ["Units", "GP", "Rev"]:
+        for v in ["L", "S", "O"]:
+            pl.loc[moved, f"{c}_{v}"] = pl.loc[moved, f"{c}_now"]
+    pl.loc[moved, ["Final_Change_%", "Change_%", "Units_chg_%", "GP_gain_52w_$", "GP_gain_52w_cautious_$"]] = 0.0
+    pl.loc[moved, "Margin_new_%"] = pl.loc[moved, "Margin_now_%"]
+    pl.loc[moved, "Wave"] = "Re-price"
+    pl.loc[moved, "Reason"] = [f"Shelf price moved since the plan ({a:,.0f} to {b:,.0f} Kz on 26 Nov): re-run the optimiser for a new recommendation"
+                               for a, b in zip(pl.Shelf_Price_KZ[moved], now[moved])]
+    pl["Shelf_Price_KZ"] = now
+    pl.loc[moved, "New_Shelf_Price_KZ"] = now[moved]
+    pl["Role"] = pl.Code.map(sel.Role)
+    pl["Import_Basis"] = pl.Code.map(sel.Import_Basis)
+    pl["Price_Record"] = pl.Code.map(sel.Last_Price_Record).astype(str).str[:10]
+    return pl.reset_index(drop=True)
 
 
 def rec(df):
@@ -34,7 +71,7 @@ def xl(f, sheet, **kw):
 
 
 def skus():
-    pl = pd.read_parquet(CL / "price_list.parquet")
+    pl = price_list()
     so = xl("stockouts.xlsx", "By SKU", dtype={"Code": str}).set_index("Code")
     usd = lambda c: pl[c] / FX
     d = pd.DataFrame({
@@ -48,6 +85,8 @@ def skus():
         "supply_risk": pl.Supply_Risk.fillna(False).astype(bool), "stockout": pl["Stockout_13w_%"],
         "up": pl.Range_Up, "down": pl.Range_Down, "repriced": pl["Repriced_26w_%"], "stores": pl.Stores_Priced,
         "kvi": pl.Insight.eq("Everyday KVI"), "lost_sales": pl.Code.map(so.Lost_sales_USD)})
+    if SELECTION:
+        d["role"], d["imp"], d["price_date"], d["plan_price"] = pl.Role, pl.Import_Basis, pl.Price_Record, pl.Plan_Shelf_Price_KZ
     d["gp_now"] = d.gp_now.where(d.units > 0)
     num = d.select_dtypes("number").columns
     d[num] = d[num].replace([np.inf, -np.inf], np.nan).round(4)
@@ -56,7 +95,14 @@ def skus():
 
 def weekly():
     w = pd.read_parquet(CL / "weekly_impact.parquet")
-    wave = pd.read_parquet(CL / "price_list.parquet", columns=["Code", "Wave"]).set_index("Code").Wave
+    plc = price_list()
+    if SELECTION:   # selected articles; moved prices carry no change
+        w = w[w.Code.isin(plc.Code)].copy()
+        mv = w.Code.isin(plc.Code[plc.Wave == "Re-price"])
+        for v in ["L", "S", "O"]:
+            w.loc[mv, f"Units_new_{v}"] = w.loc[mv, "Units_now"]
+            w.loc[mv, f"GP_new_{v}_KZ"] = w.loc[mv, "GP_now_KZ"]
+    wave = plc.set_index("Code").Wave
     w["Wave"] = w.Code.map(wave).fillna("Hold")
     cols = ["Units_now", "Units_new_L", "Units_new_S", "Units_new_O", "GP_now_KZ", "GP_new_L_KZ", "GP_new_S_KZ", "GP_new_O_KZ"]
     t = w.groupby("Week")[cols].sum().reset_index()
@@ -66,7 +112,7 @@ def weekly():
     bw = w.groupby(["Wave", "Week"])[["GP_now_KZ", "GP_new_L_KZ"]].sum().reset_index()
     bw["gain"] = (bw.GP_new_L_KZ - bw.GP_now_KZ) / FX
     bw["Week"] = bw.Week.dt.strftime("%Y-%m-%d")
-    chg = pd.read_parquet(CL / "price_list.parquet", columns=["Code", "Final_Change_%"])
+    chg = plc[["Code", "Final_Change_%"]]
     changed = set(chg.Code[chg["Final_Change_%"].fillna(0) != 0])
     ws = w[w.Code.isin(changed)].sort_values(["Code", "Week"])
     per = {c: {"now": g.Units_now.round(1).tolist(), "new": g.Units_new_L.round(1).tolist(), "low": g.Units_new_S.round(1).tolist(),
@@ -79,7 +125,7 @@ def weekly():
 def history():
     """weekly price history per SKU, Jan 2024 on, split by MainGroup: shelf-equivalent regular and selling price, cost, units.
     Chain prices are per base unit; they are scaled to the sales pack with today's shelf price / the last 4 weeks' regular price."""
-    pl = pd.read_parquet(CL / "price_list.parquet", columns=["Code", "MainGroup", "Shelf_Price_KZ"]).set_index("Code")
+    pl = price_list()[["Code", "MainGroup", "Shelf_Price_KZ"]].set_index("Code")
     iva = pd.read_parquet(CL / "iva_by_sku.parquet").set_index("Code").IVA_Pct
     cw = pd.read_parquet(CL / "chain_weekly.parquet", columns=["Code", "Week", "Units", "Price_KZ", "Regular_Price_KZ", "Unit_Cost_KZ"])
     cw = cw[cw.Code.isin(pl.index)].sort_values(["Code", "Week"])
@@ -101,6 +147,9 @@ def history():
 
 def flags():
     r = xl("price_list.xlsx", "H3 rules", dtype={"Code": str}).set_index("Code")
+    if SELECTION:
+        pl = price_list()
+        r = r[r.index.isin(pl.Code[pl.Wave != "Re-price"])]
     r = r.drop(columns=[c for c in r.columns if c.startswith("R4/")])
     out = {}
     for code, row in r.iterrows():
@@ -165,12 +214,44 @@ def meta():
     steps = [("Start", A / "_before_stockout"), ("Stock-outs fixed", A / "_before_step2"), ("Price effects re-checked", A / "_before_step3"),
              ("Limits + checks (now)", A)]
     m["steps"] = []
+    if SELECTION:
+        selection_meta(m)
     for name, folder in steps:
         b = pd.read_excel(folder / "price_list.xlsx", sheet_name="Profit bridge").iloc[:, 1].tolist()
         s2 = pd.read_excel(folder / "price_list.xlsx", sheet_name="Summary").set_index("Item").Value
         m["steps"].append({"stage": name, "gain": b[8], "cautious": b[9], "rises": int(s2["Raise"]),
                            "basket": float(s2["Basket price change % (sales weighted)"])})
     return m
+
+
+def selection_meta(m):
+    """plan totals, waves, groups and lists for the selected articles only (the rest of meta stays whole-chain)"""
+    pl = price_list()
+    t = pl.sum(numeric_only=True)
+    chg = pl["Final_Change_%"].fillna(0)
+    fl = flags()
+    rev = pl.Revenue_USD.fillna(0)
+    basket = float((rev * chg).sum() / rev.sum())
+    m["as_of"] = "2 Nov 2026, shelf prices 26 Nov 2026"
+    m["plan"].update({"gain": float(pl["GP_gain_52w_$"].sum()), "gain_before_rounding": float(pl["GP_gain_52w_$"].sum()),
+                      "cautious": float(pl["GP_gain_52w_cautious_$"].sum()), "optimistic": float((t.GP_O - t.GP_now) / FX),
+                      "gp_now": float(t.GP_now / FX), "units_pct": float((t.Units_L / t.Units_now - 1) * 100), "rev_pct": float((t.Rev_L / t.Rev_now - 1) * 100),
+                      "rises": int((chg > 0).sum()), "cuts": int((chg < 0).sum()), "held": int((chg == 0).sum()), "skus": int(len(pl)),
+                      "on_shelf": int(pl.in_scope.fillna(False).sum()), "basket": basket, "basket_months": basket / 0.6,
+                      "fails": sum(1 for f in fl.values() if any(v == "FAIL" for _, v in f)), "flagged": len(fl),
+                      "rounding": float(pl["Rounding_GP_effect_$"].fillna(0).sum()),
+                      "median_rise": float(chg[chg > 0].median()) if (chg > 0).any() else 0.0, "max_rise": float(chg.max()), "revenue": float(rev.sum())})
+    agg = lambda d: pd.Series({"SKUs": len(d), "Raise": int((d["Final_Change_%"] > 0).sum()), "Cut": int((d["Final_Change_%"] < 0).sum()),
+                               "Avg_change": d["Final_Change_%"][d["Final_Change_%"] != 0].mean(), "GP_gain_52w": d["GP_gain_52w_$"].sum(),
+                               "GP_gain_cautious": d["GP_gain_52w_cautious_$"].sum()})
+    w = pl.assign(Wave=pl.Wave.fillna("Hold"))
+    m["waves"] = rec(pd.DataFrame([agg(d).rename(k) for k, d in w.groupby("Wave")]).rename_axis("Wave").reset_index().fillna({"Avg_change": 0}))
+    bg = pd.DataFrame([agg(d).rename(k) for k, d in pl.groupby("MainGroup")]).rename_axis("MainGroup").reset_index()
+    m["by_group"] = rec(bg.sort_values("GP_gain_52w", ascending=False))
+    codes = set(pl.Code)
+    m["stock_skus"] = [r for r in m["stock_skus"] if str(r.get("Code")) in codes]
+    m["selection"] = {"label": "Imported KVIs, Fast and Medium movers", "skus": int(len(pl)), "roles": {k: int(v) for k, v in pl.groupby("Role").size().items()},
+                      "reprice": int((pl.Wave == "Re-price").sum()), "price_date": "26 Nov 2026", "plan_price_date": "12 Nov 2026"}
 
 
 def main():

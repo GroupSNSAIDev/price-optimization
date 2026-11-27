@@ -28,7 +28,7 @@ const fmt = {
 };
 const pill = (text, tone = '') => el('span', { class: 'pill ' + tone }, text);
 const chgPill = (v) => v > 0 ? pill(fmt.pct(v), 'plum') : v < 0 ? pill(fmt.pct(v), 'warn') : pill('Hold');
-const WAVE_COLOR = { 'Wave 1': 'var(--plum)', 'Review then Wave 1': 'var(--gold-400)', 'Test': 'var(--navy)', 'Hold': 'var(--plum-200)' };
+const WAVE_COLOR = { 'Wave 1': 'var(--plum)', 'Review then Wave 1': 'var(--gold-400)', 'Test': 'var(--navy)', 'Hold': 'var(--plum-200)', 'Re-price': 'var(--bad)' };
 const tip = $('#tip');
 function showTip(ev, title, rows) {
   tip.replaceChildren(el('div', { class: 'th' }, title), ...rows.map(([k, v]) => el('div', { class: 'tr' }, el('span', {}, k), el('span', {}, v))));
@@ -287,7 +287,8 @@ V.overview = () => {
 
 // ---------------------------------------------------------------- article hierarchy: Main group › Sub group › Short description › article
 const pathEl = (s, extra) => el('div', { class: 'path' }, el('span', {}, s.group), el('span', {}, s.sub), el('span', {}, s.sd), extra ? el('span', {}, extra) : null);
-const artCell = (s) => el('div', { class: 'art' }, el('div', { class: 'name' }, s.name), pathEl(s, s.code));
+const ROLE_TONE = { KVI: 'plum', 'Fast mover': 'gold', 'Medium mover': '' };
+const artCell = (s) => el('div', { class: 'art' }, el('div', { class: 'name' }, s.name, s.role ? el('span', { class: 'pill ' + ROLE_TONE[s.role], style: 'margin-left:8px' }, s.role) : null), pathEl(s, s.code));
 const artCellRaw = (code, name) => { const s = BY_CODE.get(String(code)); return s ? artCell(s) : el('div', { class: 'art' }, el('div', { class: 'name' }, name), el('div', { class: 'path' }, String(code))); };
 const bandOf = (e) => e == null ? 'Not measured' : e <= -2 ? 'Highly elastic' : e <= -1 ? 'Elastic' : e <= -0.5 ? 'Moderate' : 'Inelastic';
 const BAND_TONE = { 'Highly elastic': 'bad', Elastic: 'warn', Moderate: 'plum', Inelastic: 'ok', 'Not measured': '' };
@@ -599,7 +600,7 @@ V.promos = () => {
   return [head('Step 5', 'Promotions', 'Try a promotion: pick articles, a discount and the weeks, and see units and profit before it runs.'), out];
 };
 
-const PL = { q: '', wave: '', group: '', sub: '', sd: '', code: '', conf: '', dir: 'changed', plan: 'official' };
+const PL = { q: '', wave: '', role: '', group: '', sub: '', sd: '', code: '', conf: '', dir: 'changed', plan: 'official' };
 /* the plan shown: official (pipeline) or the user's own (Forecast & target page), as per-article rows */
 function planRows() {
   if (PL.plan !== 'custom' || !FC.result) return SKUS;
@@ -612,7 +613,7 @@ V.prices = () => {
   const all = planRows();
   const count = el('span', { class: 'count' });
   const filt = () => all.filter((s) => (!PL.q || s.name.toLowerCase().includes(PL.q) || s.code.includes(PL.q)) && inSel(s, PL) && (!PL.wave || s.wave === PL.wave)
-    && (!PL.conf || s.conf === PL.conf) && (PL.dir === 'all' || (PL.dir === 'changed' && s.chg !== 0) || (PL.dir === 'held' && s.chg === 0 && s.shelf) || (PL.dir === 'flags' && s.flags > 0 && s.chg !== 0) || (PL.dir === 'off' && !s.shelf)));
+    && (!PL.conf || s.conf === PL.conf) && (!PL.role || s.role === PL.role) && (PL.dir === 'all' || (PL.dir === 'changed' && s.chg !== 0) || (PL.dir === 'held' && s.chg === 0 && s.shelf) || (PL.dir === 'flags' && s.flags > 0 && s.chg !== 0) || (PL.dir === 'off' && !s.shelf)));
   const cols = [
     { h: 'Article', key: 'name', f: artCell },
     { h: 'Today', key: 'price', num: 1, f: (r) => fmt.kz(r.price) }, { h: 'Recommended', key: 'new_price', num: 1, f: (r) => r.chg ? el('b', {}, fmt.kz(r.new_price)) : fmt.kz(r.price) },
@@ -627,7 +628,7 @@ V.prices = () => {
   const sel = (key, label, opts) => el('select', { class: 'sel', 'aria-label': label, onchange: (e) => { PL[key] = e.target.value; refresh(); } }, el('option', { value: '' }, label), opts.map((o) => el('option', { value: o, selected: PL[key] === o || null }, o)));
   const exportBtn = el('button', { class: 'btn', onclick: () => csvDownload(PL.plan === 'custom' ? 'fresmart_recommended_prices_your_plan.csv' : 'fresmart_recommended_prices.csv', [['Code', 'code'], ['Article', 'name'], ['MainGroup', 'group'], ['SubGroup', 'sub'],
     ['ShortDesc', 'sd'], ['Shelf price today Kz', 'price'], ['Recommended price Kz', (r) => (r.chg ? r.new_price : r.price)], ['Change %', (r) => r.chg.toFixed(2)], ['Units change %', 'units_chg'], ['Margin now %', 'm_now'], ['Margin new %', 'm_new'],
-    ['GP gain 52w USD', 'gain'], ['GP gain cautious USD', 'gain_c'], ['Confidence', 'conf'], ['Wave', 'wave'], ['Reason', 'reason']], filt()) }, '↓ Export CSV');
+    ['GP gain 52w USD', 'gain'], ['GP gain cautious USD', 'gain_c'], ['Confidence', 'conf'], ['Wave', 'wave'], ['Role', 'role'], ['Import', 'imp'], ['Price date', 'price_date'], ['Reason', 'reason']], filt()) }, '↓ Export CSV');
   const planSeg = el('div', { class: 'seg' }, el('button', { 'aria-pressed': String(PL.plan === 'official'), onclick: () => { PL.plan = 'official'; render(); } }, 'Official plan'),
     el('button', { 'aria-pressed': String(PL.plan === 'custom'), disabled: FC.result ? null : true, title: FC.result ? null : 'Build a plan on the Forecast & target page first', onclick: () => { PL.plan = 'custom'; render(); } }, 'Your plan'));
   const hier = el('div', {});
@@ -640,7 +641,8 @@ V.prices = () => {
     PL.plan === 'custom' ? el('div', { class: 'banner info' }, `Showing your plan from the Forecast & target page: ${fmt.n(FC.result.rises)} rises, gain ${fmt.usd(FC.result.gain)} a year. It is built from each article’s own sales, without brand switching or price endings.`) : null,
     el('section', { class: 'card' }, hier, dirChips,
       el('div', { class: 'toolbar' }, el('input', { class: 'inp grow', type: 'search', placeholder: 'Search name or code', value: PL.q, oninput: (e) => { PL.q = e.target.value.trim().toLowerCase(); refresh(); } }),
-        sel('wave', 'All waves', PL.plan === 'custom' ? ['Your plan', 'Hold'] : ['Wave 1', 'Review then Wave 1', 'Test', 'Hold']), sel('conf', 'Any confidence', ['High', 'Medium', 'Low']), count),
+        sel('wave', 'All waves', PL.plan === 'custom' ? ['Your plan', 'Hold'] : ['Wave 1', 'Review then Wave 1', 'Test', 'Hold'].concat(M.selection ? ['Re-price'] : [])),
+        M.selection ? sel('role', 'All roles', ['KVI', 'Fast mover', 'Medium mover']) : null, sel('conf', 'Any confidence', ['High', 'Medium', 'Low']), count),
       table)];
 };
 
@@ -883,6 +885,9 @@ function render() {
   $('#crumb').textContent = TITLES[id];
   const c = $('#content'); const kids = V[id]().filter(Boolean);
   if (FLOW.includes(id)) { kids.unshift(flowBar(id)); if (NOTICE) kids.splice(1, 0, el('div', { class: 'banner warn' }, NOTICE)); kids.push(flowFoot(id)); }
+  if (M.selection) { const S = M.selection; kids.splice(FLOW.includes(id) ? 1 : 0, 0, el('div', { class: 'banner info sel-banner' },
+    el('b', {}, `${S.label}: ${fmt.n(S.skus)} articles`), ` (${Object.entries(S.roles).map(([k, v]) => `${v} ${k}${v > 1 && k !== 'KVI' ? 's' : k === 'KVI' ? 's' : ''}`).join(', ')}). Shelf prices from Azure, ${S.price_date}. `,
+    `${fmt.n(S.reprice)} articles changed price after the plan was built (${S.plan_price_date}) and are marked Re-price until the optimiser is re-run. Scenarios, limits and the store test are whole-chain.`)); }
   NOTICE = ''; c.replaceChildren(...kids); window.scrollTo(0, 0); $('.side').classList.remove('open');
 }
 let rT; addEventListener('resize', () => { clearTimeout(rT); rT = setTimeout(render, 180); });
@@ -945,6 +950,7 @@ boot().then(() => Promise.all(['meta', 'skus', 'weekly', 'flags'].map((n) => get
     SKUS.forEach((s) => { s.code = String(s.code); s.chg = s.chg || 0; });
     BY_CODE = new Map(SKUS.map((s) => [s.code, s]));
     $('#asof').textContent = M.as_of;
+    if (M.selection) $('.brand-sub').textContent = M.selection.label;
     const fail = M.checks.filter((c) => c.Result === 'FAIL').length;
     $('#side-status').className = 'status' + (fail || M.plan.fails ? ' bad' : '');
     $('#side-status').lastChild.textContent = fail ? `${fail} checks failing` : M.plan.fails ? `${M.plan.fails} rule failures` : 'Plan checked · ready for review';
