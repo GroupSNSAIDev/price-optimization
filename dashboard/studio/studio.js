@@ -349,7 +349,7 @@ function crTable(rows) {
   const thead = el('thead', {}, el('tr', { class: 'xr-groups' }, CR.groups.map(([g, n], i) => el('th', { colspan: n, class: 'xr-g' + i }, g))),
     el('tr', {}, c.map((h, i) => el('th', { class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (typeof rows[0]?.[h] === 'number' || CR.pct.includes(h) ? 'num' : '') }, crName(h)))));
   const tbody = el('tbody', {}, rows.map((r) => el('tr', { onclick: () => { SEL.code = String(r['Article Code']); store.set('sel', SEL); render(); } },
-    c.map((h, i) => el('td', { class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (typeof r[h] === 'number' ? 'num' : '') + (/REMARK/.test(h) && /NO STOCK/.test(r[h] || '') ? ' down' : '') }, crVal(h, r[h]))))));
+    c.map((h, i) => el('td', { title: typeof r[h] === 'string' ? r[h].trim() : null, class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (typeof r[h] === 'number' ? 'num' : '') + (/REMARK/.test(h) && /NO STOCK/.test(r[h] || '') ? ' down' : '') }, crVal(h, r[h]))))));
   return el('div', { class: 'xr-wrap' }, el('table', { class: 'xr' }, thead, tbody));
 }
 function crCard(s) {
@@ -376,8 +376,15 @@ function todaySelection() {
   const below = rows.filter((s) => s.m_now != null && s.m_now < 0).length;
   const crBox = el('div', {});
   loadCR().then((cr) => { if (!cr) return; const rs = rows.filter((s) => cr.by.has(s.code)).sort((a, b) => b.rev - a.rev).map((s) => cr.by.get(s.code));
-    crBox.append(card('Import cost report: Fresmart (ZCDC) and Sakidila (VNCS)', `${fmt.n(rs.length)} of ${fmt.n(rows.length)} articles in ${cr.source}, saved ${cr.file_date}. Columns as in the report; scroll sideways. Click a row for the article.`,
-      rs.length ? crTable(rs) : el('p', { class: 'note' }, 'None of these articles is in the report.'))); });
+    const sec = el('section', { class: 'card xr-card' });
+    const full = (on) => { sec.classList.toggle('xr-full', on); document.body.classList.toggle('xr-lock', on); btn.textContent = on ? '✕ Exit full screen' : '⛶ Full screen'; };
+    const btn = el('button', { class: 'btn', onclick: () => full(!sec.classList.contains('xr-full')) }, '⛶ Full screen');
+    const esc = (e) => { if (e.key === 'Escape' && sec.classList.contains('xr-full')) full(false); if (!sec.isConnected) removeEventListener('keydown', esc); };
+    addEventListener('keydown', esc);
+    sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Import cost report: Fresmart (ZCDC) and Sakidila (VNCS)'),
+      el('p', { class: 'sub' }, `${fmt.n(rs.length)} of ${fmt.n(rows.length)} articles in ${cr.source}, saved ${cr.file_date}. Columns as in the report. Click a row for the article; Esc leaves full screen.`)), rs.length ? btn : null),
+      rs.length ? crTable(rs) : el('p', { class: 'note' }, 'None of these articles is in the report.'));
+    crBox.append(sec); });
   const table = dataTable({ rows, sort: { k: 'rev', dir: -1 }, pageSize: 100, onRow: (r) => { SEL.code = r.code; store.set('sel', SEL); render(); }, cols: [
     { h: 'Article', key: 'name', f: artCell }, { h: 'Shelf price today', key: 'price', num: 1, f: (r) => fmt.kz(r.price) },
     { h: 'Margin after IVA', key: 'm_now', num: 1, f: (r) => r.m_now == null ? '–' : el('span', { class: r.m_now < 0 ? 'down' : '' }, fmt.pct(r.m_now, 1, false)) },

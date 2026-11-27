@@ -302,4 +302,8 @@ table.t .muted { color: var(--muted); font-size: 12px; }
 .xr .xr-stick0 { position: sticky; left: 0; z-index: 1; } .xr .xr-stick1 { position: sticky; left: 64px; z-index: 1; max-width: 260px; overflow: hidden; text-overflow: ellipsis; border-right: 1px solid var(--line); }
 .xr th.xr-stick0, .xr th.xr-stick1 { z-index: 3; }
 .xr .xr-stick0 { min-width: 64px; max-width: 64px; box-sizing: border-box; }
-.xr td { max-width: 230px; overflow: hidden; text-overflow: ellipsis; }
+.xr td { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+.xr-card .card-head { align-items: flex-start; }
+.xr-card.xr-full { position: fixed; inset: 0; z-index: 300; margin: 0; border-radius: 0; display: flex; flex-direction: column; gap: 12px; padding: 18px 22px; }
+.xr-card.xr-full .xr-wrap { flex: 1; max-height: none; min-height: 0; }
+body.xr-lock { overflow: hidden; }
