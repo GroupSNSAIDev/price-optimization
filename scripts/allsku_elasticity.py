@@ -42,8 +42,25 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed
-from scipy import stats
-from sklearn.preprocessing import StandardScaler
+import math
+
+# scipy and scikit-learn DLLs are blocked by Windows Application Control here: the two pieces used are done in numpy
+_erf = np.vectorize(math.erf, otypes=[float])
+
+
+class stats:
+    class norm:
+        @staticmethod
+        def cdf(x):   # standard normal cdf, as scipy.stats.norm.cdf
+            r = 0.5 * (1 + _erf(np.asarray(x, dtype=float) / math.sqrt(2)))
+            return r.item() if np.ndim(r) == 0 else (pd.Series(r, index=x.index) if isinstance(x, pd.Series) else r)
+
+
+class StandardScaler:   # as sklearn.preprocessing.StandardScaler().fit_transform: population sd, zero-sd columns left unscaled
+    def fit_transform(self, x):
+        x = np.asarray(x, dtype=float)
+        sd = x.std(axis=0)
+        return (x - x.mean(axis=0)) / np.where(sd == 0, 1.0, sd)
 
 warnings.filterwarnings("ignore")
 ROOT = Path(__file__).resolve().parents[1]

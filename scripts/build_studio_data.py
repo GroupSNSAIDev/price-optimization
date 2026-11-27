@@ -56,6 +56,11 @@ def price_list():
                                for a, b in zip(pl.Shelf_Price_KZ[moved], now[moved])]
     pl["Shelf_Price_KZ"] = now
     pl.loc[moved, "New_Shelf_Price_KZ"] = now[moved]
+    # price effects re-estimated with sales to 22 Nov 2026 (allsku_elasticity.py); the plan's prices are not re-optimised
+    el = pd.read_parquet(CL / "elasticity.parquet").set_index("Code")
+    pl["Elasticity_Plan"] = pl.Elasticity
+    for c in ["Elasticity", "Rise", "Cut", "Cautious", "Diversion", "Confidence"]:
+        pl[c] = pl.Code.map(el[c]).where(pl.Code.isin(el.index), pl[c])
     pl["Role"] = pl.Code.map(sel.Role)
     pl["Import_Basis"] = pl.Code.map(sel.Import_Basis)
     pl["Price_Record"] = pl.Code.map(sel.Last_Price_Record).astype(str).str[:10]
@@ -87,6 +92,7 @@ def skus():
         "kvi": pl.Insight.eq("Everyday KVI"), "lost_sales": pl.Code.map(so.Lost_sales_USD)})
     if SELECTION:
         d["role"], d["imp"], d["price_date"], d["plan_price"] = pl.Role, pl.Import_Basis, pl.Price_Record, pl.Plan_Shelf_Price_KZ
+        d["e_plan"] = pl.Elasticity_Plan
     d["gp_now"] = d.gp_now.where(d.units > 0)
     num = d.select_dtypes("number").columns
     d[num] = d[num].replace([np.inf, -np.inf], np.nan).round(4)
@@ -232,7 +238,7 @@ def selection_meta(m):
     fl = flags()
     rev = pl.Revenue_USD.fillna(0)
     basket = float((rev * chg).sum() / rev.sum())
-    m["as_of"] = "2 Nov 2026, shelf prices 26 Nov 2026"
+    m["as_of"] = "2 Nov 2026 (plan), price effects 22 Nov, shelf prices 26 Nov 2026"
     m["plan"].update({"gain": float(pl["GP_gain_52w_$"].sum()), "gain_before_rounding": float(pl["GP_gain_52w_$"].sum()),
                       "cautious": float(pl["GP_gain_52w_cautious_$"].sum()), "optimistic": float((t.GP_O - t.GP_now) / FX),
                       "gp_now": float(t.GP_now / FX), "units_pct": float((t.Units_L / t.Units_now - 1) * 100), "rev_pct": float((t.Rev_L / t.Rev_now - 1) * 100),
@@ -251,7 +257,8 @@ def selection_meta(m):
     codes = set(pl.Code)
     m["stock_skus"] = [r for r in m["stock_skus"] if str(r.get("Code")) in codes]
     m["selection"] = {"label": "Imported KVIs, Fast and Medium movers", "skus": int(len(pl)), "roles": {k: int(v) for k, v in pl.groupby("Role").size().items()},
-                      "reprice": int((pl.Wave == "Re-price").sum()), "price_date": "26 Nov 2026", "plan_price_date": "12 Nov 2026"}
+                      "reprice": int((pl.Wave == "Re-price").sum()), "price_date": "26 Nov 2026", "plan_price_date": "12 Nov 2026",
+                      "elasticity_date": "sales to 22 Nov 2026"}
 
 
 def main():

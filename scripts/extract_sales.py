@@ -16,8 +16,13 @@ import time
 from pathlib import Path
 
 import pandas as pd
-import pymssql
 from dotenv import load_dotenv
+
+try:
+    import pymssql
+except ImportError:   # Windows Application Control can block pymssql's DLL: fall back to the built-in SQL Server ODBC driver
+    pymssql = None
+    import pyodbc
 
 ROOT = Path(__file__).resolve().parents[1]
 CP = ROOT / "checkpoints"
@@ -36,6 +41,13 @@ LOC_COLS = ["Location Code", "Master Location Code", "Store/Location Code", "Sto
 def query(sql, retries=3):
     for attempt in range(1, retries + 1):
         try:
+            if pymssql is None:
+                cs = (f"DRIVER={{SQL Server}};SERVER={os.environ['AZURE_SQL_SERVER']};DATABASE={os.environ['AZURE_SQL_DATABASE']};"
+                      f"UID={os.environ['AZURE_SQL_USER']};PWD={os.environ['AZURE_SQL_PASSWORD']};Encrypt=yes;TrustServerCertificate=no;")
+                with pyodbc.connect(cs, timeout=30) as conn:
+                    cur = conn.cursor()
+                    cur.execute(sql)
+                    return pd.DataFrame.from_records([tuple(r) for r in cur.fetchall()], columns=[c[0] for c in cur.description])
             with pymssql.connect(server=os.environ["AZURE_SQL_SERVER"], user=os.environ["AZURE_SQL_USER"],
                                  password=os.environ["AZURE_SQL_PASSWORD"],
                                  database=os.environ["AZURE_SQL_DATABASE"], login_timeout=30) as conn:

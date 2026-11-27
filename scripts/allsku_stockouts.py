@@ -62,8 +62,9 @@ def detect(d, weeks):
     for plant, g in d.groupby("Plant", sort=False):
         open_wk = pd.Index(g.Week.unique())
         U = g.pivot_table(index="Week", columns="Code", values="Qty_Clean", aggfunc="sum").reindex(weeks)
-        P = g.pivot_table(index="Week", columns="Code", values="Price_KZ", aggfunc="median").reindex(weeks)
-        C = g.pivot_table(index="Week", columns="Code", values="Unit_COGS_KZ", aggfunc="median").reindex(weeks)
+        # same columns as U: pivot_table drops an article whose price / cost is missing in every week of this store
+        P = g.pivot_table(index="Week", columns="Code", values="Price_KZ", aggfunc="median").reindex(index=weeks, columns=U.columns)
+        C = g.pivot_table(index="Week", columns="Code", values="Unit_COGS_KZ", aggfunc="median").reindex(index=weeks, columns=U.columns)
         is_open = weeks.isin(open_wk)
         U, P, C = U[is_open], P[is_open], C[is_open]               # time axis = this store's open weeks
         u = U.to_numpy(float)

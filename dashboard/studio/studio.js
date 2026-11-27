@@ -553,6 +553,7 @@ function elasArticle(s) {
     el('button', { class: 'btn primary', onclick: () => { SIM.code = s.code; SIM.d = Math.round(s.chg); go('simulator'); } }, 'Try a price →'));
   wrap.append(el('section', { class: 'card' }, el('div', { class: 'card-head' }, articleHead(s, pill(bandOf(s.e), BAND_TONE[bandOf(s.e)]), pill(s.conf + ' confidence', s.conf === 'High' ? 'ok' : s.conf === 'Low' ? 'warn' : '')), back)));
   if (s.e == null || !simulate(s, 0.05)) { wrap.append(el('div', { class: 'banner warn' }, 'This article has no measured price elasticity (too little sales history or price variation), so the plan holds its price.')); return wrap; }
+  if (s.e_plan != null && M.selection) wrap.append(el('div', { class: 'banner info' }, `Price elasticity ${s.e.toFixed(2)}, re-estimated with ${M.selection.elasticity_date}. The current price plan was built with ${s.e_plan.toFixed(2)}.`));
   const up = simulate(s, 0.05), dn = simulate(s, -0.05);
   const caut = (d) => (Math.pow(1 + d, Math.min((d > 0 ? s.e_rise : s.e_cut) * Math.min(2, Math.max(1, (s.e_caut / s.e) || 1.5)), -0.1)) - 1) * 100;
   const opt = (d) => (Math.pow(1 + d, (d > 0 ? s.e_rise : s.e_cut) * 0.67) - 1) * 100;
@@ -1016,7 +1017,7 @@ function render() {
   if (FLOW.includes(id)) { kids.unshift(flowBar(id)); if (NOTICE) kids.splice(1, 0, el('div', { class: 'banner warn' }, NOTICE)); kids.push(flowFoot(id)); }
   if (M.selection) { const S = M.selection; kids.splice(FLOW.includes(id) ? 1 : 0, 0, el('div', { class: 'banner info sel-banner' },
     el('b', {}, `${S.label}: ${fmt.n(S.skus)} articles`), ` (${Object.entries(S.roles).map(([k, v]) => `${v} ${k}${v > 1 && k !== 'KVI' ? 's' : k === 'KVI' ? 's' : ''}`).join(', ')}). Shelf prices from Azure, ${S.price_date}. `,
-    `${fmt.n(S.reprice)} articles changed price after the plan was built (${S.plan_price_date}) and are marked Re-price until the optimiser is re-run. Scenarios, limits and the store test are whole-chain.`)); }
+    `${fmt.n(S.reprice)} articles changed price after the plan was built (${S.plan_price_date}) and are marked Re-price until the optimiser is re-run. Price elasticity re-estimated with ${S.elasticity_date || 'sales to 2 Nov 2026'}. Scenarios, limits and the store test are whole-chain.`)); }
   NOTICE = ''; c.replaceChildren(...kids); window.scrollTo(0, 0); $('.side').classList.remove('open');
 }
 let rT; addEventListener('resize', () => { clearTimeout(rT); rT = setTimeout(render, 180); });
