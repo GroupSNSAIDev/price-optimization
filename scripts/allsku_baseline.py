@@ -30,7 +30,7 @@ SEED, H, HALF_LIFE = 2026, 13, 26
 CAL_CLIP = (0.9, 1.1)
 ORIGINS = [pd.Timestamp(x) for x in ["2024-09-30", "2025-01-06", "2025-04-07", "2025-07-07", "2025-10-06", "2026-03-30", "2026-08-03"]]
 MODEL_ORIGINS = ORIGINS[-3:]                  # all five model types compared on the three most recent origins
-FINAL_ORIGIN = pd.Timestamp("2026-11-09")
+FINAL_ORIGIN = pd.Timestamp("2026-11-23")   # week after the last full week of sales (16-22 Nov 2026)
 PRICE_FEATS = ["ln_Price_vs_Usual", "ln_Relative_Price", "Price_Above_Usual", "Price_Below_Usual", "dln_Price_1w", "ln_Price_Real"]
 HOLIDAYS = pd.to_datetime([*[f"{y}-{md}" for y in range(2023, 2029) for md in ["01-01", "02-04", "03-08", "03-23", "04-04", "05-01", "09-17", "11-02", "11-11", "12-25"]],
                            "2024-02-13", "2025-03-04", "2026-02-17", "2027-02-09", "2024-03-29", "2025-04-18", "2026-04-03", "2027-03-26"])

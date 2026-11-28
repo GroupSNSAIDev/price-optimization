@@ -303,7 +303,7 @@ def main():
     expected = {"GP": (e.GP_L / e.GP_now - 1) * 100, "Units": (e.Units_L / e.Units_now - 1) * 100, "Sales": (e.Rev_L / e.Rev_now - 1) * 100}
     stores_tab, power, rollback, size_tab, track_err = holdout(set(op.index[chg]), expected, op["GP_gain_52w_$"].sum())
     wins = pd.DataFrame([impact(weekly, s, e) for s, e in [("2026-11-30", "2027-01-31"), ("2026-12-01", "2026-12-31"), ("2027-01-01", "2027-03-31"),
-                                                          ("2026-11-09", "2027-11-01")]])
+                                                          ("2026-11-23", "2027-11-15")]])
     op.index.name = "Code"
     op.reset_index().to_parquet(CL / "price_list.parquet", index=False)
     pl = op.reset_index()[["Code", "Name", "MainGroup", "SubGroup", "Segment", "ABC", "Insight", "Confidence", "Wave", "Sales_UOM",
