@@ -60,7 +60,7 @@ const svgIcon = (name) => { const s = document.createElementNS('http://www.w3.or
 // ---------------------------------------------------------------- state
 let M, SKUS, BY_CODE, WEEKLY, FLAGS, WSKU = null;
 const PAGES = [
-  ['Pricing', [['overview', 'Overview', 'overview'], ['today', 'Today’s price', 'coin'], ['elasticity', 'Price elasticity', 'curve'], ['forecast', 'Forecast & target', 'upload'],
+  ['Pricing', [['overview', 'Overview', 'overview'], ['today', 'Today’s price', 'coin'], ['competitors', 'Competitor prices', 'tag'], ['elasticity', 'Price elasticity', 'curve'], ['forecast', 'Forecast & target', 'upload'],
     ['promos', 'Promotions', 'promo'], ['prices', 'Recommended price', 'tag'], ['simulator', 'Simulator', 'sliders'], ['scenarios', 'Scenarios', 'layers']]],
   ['Go-live', [['rollout', 'Rollout & test', 'flag'], ['monitoring', 'Monitoring', 'activity']]],
   ['Control', [['rules', 'Business rules', 'shield'], ['stockouts', 'Stock-outs', 'box'], ['health', 'Model health', 'flask']]],
@@ -348,7 +348,7 @@ function crVal(c, v) {
 const CRV = store.get('crview', { sak: false, comp: false, pick: [] });
 /* competitor prices uploaded by the user (CSV or Excel), kept in this browser: { file, at, rows: [{ code, comp, price, date }] } */
 let COMP0 = null, COMP = store.get('comp', null);   // COMP0: the weekly benchmark built into the studio (scripts/import_competitors.py)
-const compNames = () => COMP ? [...new Set(COMP.rows.map((r) => r.comp))].sort() : [];
+const compNames = () => !COMP ? [] : COMP.stores && COMP.stores.length ? COMP.stores.filter((n) => COMP.rows.some((r) => r.comp === n)) : [...new Set(COMP.rows.map((r) => r.comp))].sort();
 function compLatest(code, name) {   // the newest price of one competitor for one article
   const rs = COMP ? COMP.rows.filter((r) => r.code === code && r.comp === name) : [];
   return rs.sort((x, y) => String(y.date || '').localeCompare(String(x.date || '')))[0];
@@ -357,7 +357,7 @@ function crTable(rows) {
   const art = CR.table.slice(0, 5), shown = (CRV.pick.length ? CRV.pick : compNames()).filter((n) => compNames().includes(n));
   const blocks = [['Article', art, 0], ['Fresmart (ZCDC)', CR.fresmart, 1]];
   if (CRV.sak) blocks.push(['Sakidila (VNCS)', CR.sakidila, 2], ['Comparison and action', CR.compare, 3]);
-  const comp = CRV.comp && COMP ? shown : [];
+  const comp = [];   // competitor prices have their own page (Competitor prices)
   const cols = blocks.flatMap(([, cs]) => cs.map((h) => ({ h, name: crName(h), get: (r) => r[h], fmt: (r) => crVal(h, r[h]) })));
   const zsp = (r) => r['ZCDC\nS.P'];
   comp.forEach((n) => cols.push(
@@ -409,19 +409,32 @@ function readTable(file) {   // CSV in the browser; Excel through SheetJS (loade
     sc.onload = ok; sc.onerror = () => bad(new Error('could not load the Excel reader; save the file as CSV')); document.head.append(sc); });
   return lib.then(() => file.arrayBuffer()).then((b) => { const wb = XLSX.read(b); return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null }); });
 }
-function compCard(s, r) {
-  if (!CRV.comp || !COMP) return null;
-  const z = r['ZCDC\nS.P'], cs = compNames().map((n) => [n, compLatest(s.code, n)]).filter(([, c]) => c);
-  if (!cs.length) return card('Competitor prices', COMP.builtin ? `${COMP.file}, benchmark of ${COMP.at}` : `${COMP.file}, loaded ${COMP.at}`, el('p', { class: 'note' }, 'No competitor price for this article in the competitor file.'));
-  return card('Competitor prices', COMP.builtin ? `${COMP.file}, benchmark of ${COMP.at}` : `${COMP.file}, loaded ${COMP.at}`, el('div', { class: 'kpis' }, cs.map(([n, c]) =>
-    kpi(n, fmt.kz(c.price), `${z ? fmt.pct((c.price / z - 1) * 100, 1) + ' vs ZCDC S.P' : ''}${c.date ? ' · ' + c.date : ''}${c.note ? ' · ' + c.note : ''}`, z && c.price < z ? 'down' : ''))));
+/* table tools shared by the cost report and the competitor table: full screen, all rows, a scrollbar above the table */
+function xrView(sec) {
+  const full = (on) => { sec.classList.toggle('xr-full', on); document.body.classList.toggle('xr-lock', on); btn.textContent = on ? '✕ Exit full screen' : '⛶ Full screen'; };
+  const btn = el('button', { class: 'btn primary', onclick: () => full(!sec.classList.contains('xr-full')) }, '⛶ Full screen');
+  const allRows = (on) => { sec.classList.toggle('xr-all', on); allBtn.textContent = on ? '↥ Compact table' : '↧ Show all rows'; };
+  const allBtn = el('button', { class: 'btn', onclick: () => { CRV.all = !CRV.all; store.set('crview', CRV); allRows(CRV.all); } }, '↧ Show all rows');
+  const esc = (e) => { if (e.key === 'Escape' && sec.classList.contains('xr-full')) full(false); if (!sec.isConnected) removeEventListener('keydown', esc); };
+  addEventListener('keydown', esc);
+  return { btns: el('div', { class: 'xr-view' }, btn, allBtn), apply: () => allRows(!!CRV.all) };
+}
+function xrTopScroll(tbl) {
+  const wrap = tbl.querySelector('.xr-wrap'); if (!wrap) return;
+  const inner = el('div', { class: 'xr-top-scroll-in' }), top = el('div', { class: 'xr-top-scroll' }, inner);
+  let lock = false;
+  const sync = (from, to) => () => { if (lock) { lock = false; return; } lock = true; to.scrollLeft = from.scrollLeft; };
+  top.addEventListener('scroll', sync(top, wrap)); wrap.addEventListener('scroll', sync(wrap, top));
+  const size = () => { inner.style.width = wrap.scrollWidth + 'px'; top.style.display = wrap.scrollWidth > wrap.clientWidth + 1 ? '' : 'none'; };
+  tbl.prepend(top); requestAnimationFrame(size);
+  if (window.ResizeObserver) new ResizeObserver(size).observe(wrap);
 }
 function crCard(s) {
   const box = el('div', {});
   loadCR().then((cr) => {
     if (!cr) { box.append(el('p', { class: 'note' }, 'No import cost report loaded (run scripts/import_cost_report.py).')); return; }
     const r = cr.by.get(s.code);
-    if (!r) { box.append(el('div', { style: 'display:grid;gap:18px' }, card('Import cost report', `${cr.source}, ${cr.file_date}`, el('p', { class: 'note' }, 'This article is not in the import cost report.')), compCard(s, { 'ZCDC\nS.P': s.price }))); return; }
+    if (!r) { box.append(card('Import cost report', `${cr.source}, ${cr.file_date}`, el('p', { class: 'note' }, 'This article is not in the import cost report.'))); return; }
     const block = (title, sub, keys, tone) => card(title, sub, el('div', { class: 'kpis' }, keys.map(([k, label, note]) => kpi(label, crVal(k, r[k]), note || crName(k).replace('\n', ' '), tone && tone(k, r[k])))));
     const stockTone = (k, v) => /REMARK/.test(k) && /NO STOCK/.test(v || '') ? 'down' : '';
     box.append(el('div', { style: 'display:grid;gap:18px' },
@@ -430,7 +443,6 @@ function crCard(s) {
       !CRV.sak ? null : block('Sakidila pricing (VNCS)', 'Wholesale', [['VNCS\nC.P', 'Cost price (C.P)'], ['VNCS\nS.P', 'Selling price (S.P)'], ['VNCS\nGP%', 'GP%'],
         ['VNCS \nSTK', 'Latest stock'], ['VNCS\nSTK REMARK', 'Stock remark'], ['TT\nON_WAY', 'Upcoming stock (on the way)']], stockTone),
       !CRV.sak ? null : block('Comparison and action', 'As given in the report', cr.compare.map((k) => [k, crName(k).replace('\n', ' ')])),
-      compCard(s, r),
       card('Article in the report', `${r.Sheet || ''}`, el('div', { class: 'kpis' }, ['CTN Pack', 'Article Type', 'Import/Local', 'HS CODE', 'ACTIVE(Y/N)', 'BRAND', 'IVA', 'Purchase Group', 'Merch-Category'].map((k) => kpi(k, crVal(k, r[k]), ''))))));
   });
   return box;
@@ -441,63 +453,143 @@ function todaySelection() {
   const below = rows.filter((s) => s.m_now != null && s.m_now < 0).length;
   const crBox = el('div', { style: 'min-width:0' });
   loadCR().then((cr) => { if (!cr) return;
-    // articles outside the import cost report (local KVIs) join the table when the competitor file prices them; only our shelf price is known
-    const benchOnly = (s) => !cr.by.has(s.code) && COMP && COMP.rows.some((c) => c.code === s.code);
-    const nIn = rows.filter((s) => cr.by.has(s.code)).length, nOut = rows.filter(benchOnly).length;
-    const rs = rows.filter((s) => cr.by.has(s.code) || benchOnly(s)).sort((a, b) => b.rev - a.rev)
-      .map((s) => cr.by.get(s.code) || { 'Article Code': s.code, 'Description (EN)': s.name, 'Short Discription': 'not in the import cost report', 'ZCDC\nS.P': s.price });
-    const sec = el('section', { class: 'card xr-card' });
-    const full = (on) => { sec.classList.toggle('xr-full', on); document.body.classList.toggle('xr-lock', on); btn.textContent = on ? '✕ Exit full screen' : '⛶ Full screen'; };
-    const btn = el('button', { class: 'btn primary', onclick: () => full(!sec.classList.contains('xr-full')) }, '⛶ Full screen');
-    // all rows: the table grows to its full length instead of scrolling inside the card
-    const allRows = (on) => { sec.classList.toggle('xr-all', on); allBtn.textContent = on ? '↥ Compact table' : '↧ Show all rows'; };
-    const allBtn = el('button', { class: 'btn', onclick: () => { CRV.all = !CRV.all; store.set('crview', CRV); allRows(CRV.all); } }, '↧ Show all rows');
-    const viewBtns = el('div', { class: 'xr-view' }, btn, allBtn);
-    const esc = (e) => { if (e.key === 'Escape' && sec.classList.contains('xr-full')) full(false); if (!sec.isConnected) removeEventListener('keydown', esc); };
-    addEventListener('keydown', esc);
-    const tbl = el('div', {}), bar = el('div', { class: 'xr-bar' }), msg = el('div', {});
-    const save = () => { store.set('crview', CRV); draw(); };
-    const file = el('input', { type: 'file', accept: '.csv,.txt,.xlsx,.xls,.xlsb', hidden: true, onchange: (e) => { const f = e.target.files[0]; if (!f) return; e.target.value = '';
-      readTable(f).then(parseComp).then((rs2) => { COMP = { file: f.name, at: new Date().toISOString().slice(0, 10), rows: rs2 }; store.set('comp', COMP); CRV.comp = true; CRV.pick = [];
-        const hit = new Set(rs2.map((r) => r.code).filter((c) => cr.by.has(c)));
-        msg.replaceChildren(el('div', { class: 'banner ok' }, `${f.name}: ${fmt.n(rs2.length)} prices, ${fmt.n(compNames().length)} competitors, ${fmt.n(hit.size)} articles matched in the report.`)); save(); })
-        .catch((x) => msg.replaceChildren(el('div', { class: 'banner warn' }, `Could not read ${f.name}: ${x.message}. Use the template: Article Code, Competitor, Price (Kz, with IVA), Date.`))); } });
-    const tmpl = () => csvDownload('competitor_prices_template.csv', [['Article Code', (r) => r['Article Code']], ['Description (EN)', (r) => r['Description (EN)']], ['Competitor', () => ''], ['Price (Kz, with IVA)', () => ''], ['Date', () => '']], rs);
-    const toggle = (key, label) => el('button', { class: 'chip', 'aria-pressed': String(!!CRV[key]), onclick: () => { CRV[key] = !CRV[key]; save(); } }, label);
+    const rs = rows.filter((s) => cr.by.has(s.code)).sort((a, b) => b.rev - a.rev).map((s) => cr.by.get(s.code));
+    const out = rows.length - rs.length;
+    const sec = el('section', { class: 'card xr-card' }), view = xrView(sec);
+    const tbl = el('div', {}), bar = el('div', { class: 'xr-bar' });
+    const toggle = (key, label) => el('button', { class: 'chip', 'aria-pressed': String(!!CRV[key]), onclick: () => { CRV[key] = !CRV[key]; store.set('crview', CRV); draw(); } }, label);
     function draw() {
-      const names = compNames();
-      const pickBtn = (n) => el('button', { class: 'chip', 'aria-pressed': String(!CRV.pick.length || CRV.pick.includes(n)), onclick: () => {
-        const on = !CRV.pick.length ? names.filter((x) => x !== n) : CRV.pick.includes(n) ? CRV.pick.filter((x) => x !== n) : [...CRV.pick, n];
-        CRV.pick = on.length === names.length ? [] : on; save(); } }, n);
-      bar.replaceChildren(...[el('div', { class: 'xr-top' }, el('div', { class: 'chips' }, el('button', { class: 'chip', 'aria-pressed': 'true', disabled: true }, 'Fresmart (ZCDC)'), toggle('sak', '+ Sakidila (VNCS)'), toggle('comp', '+ Competitors')), rs.length ? viewBtns : null),
-        CRV.comp ? el('div', { class: 'xr-comp' }, el('button', { class: 'btn primary', onclick: () => file.click() }, '⬆ Upload competitor prices'), el('button', { class: 'btn', onclick: tmpl }, '↓ Template'),
-          COMP ? el('span', { class: 'note' }, COMP.builtin ? `${COMP.file}: benchmark of ${COMP.at}, ${COMP.stores.length} stores` : `${COMP.file}, loaded ${COMP.at}`) : el('span', { class: 'note' }, 'No competitor prices yet: download the template, fill it in, and upload it (CSV or Excel).'),
-          names.length ? el('div', { class: 'chips' }, names.map(pickBtn)) : null,
-          COMP && !COMP.builtin ? el('button', { class: 'linkbtn', onclick: () => { if (confirm('Remove the uploaded competitor prices from this browser?')) { COMP = COMP0; store.set('comp', null); CRV.pick = []; msg.replaceChildren(); save(); } } }, COMP0 ? `Remove upload (back to ${COMP0.file})` : 'Remove competitor data') : null) : null, file].filter(Boolean));
+      bar.replaceChildren(el('div', { class: 'xr-top' }, el('div', { class: 'chips' }, el('button', { class: 'chip', 'aria-pressed': 'true', disabled: true }, 'Fresmart (ZCDC)'), toggle('sak', '+ Sakidila (VNCS)')), rs.length ? view.btns : null));
       tbl.replaceChildren(rs.length ? crTable(rs) : el('p', { class: 'note' }, 'None of these articles is in the report.'));
-      // a second horizontal scrollbar above the table, kept in step with the table's own
-      const wrap = tbl.querySelector('.xr-wrap');
-      if (wrap) {
-        const inner = el('div', { class: 'xr-top-scroll-in' }), top = el('div', { class: 'xr-top-scroll' }, inner);
-        let lock = false;
-        const sync = (from, to) => () => { if (lock) { lock = false; return; } lock = true; to.scrollLeft = from.scrollLeft; };
-        top.addEventListener('scroll', sync(top, wrap)); wrap.addEventListener('scroll', sync(wrap, top));
-        const size = () => { inner.style.width = wrap.scrollWidth + 'px'; top.style.display = wrap.scrollWidth > wrap.clientWidth + 1 ? '' : 'none'; };
-        tbl.prepend(top); requestAnimationFrame(size);
-        if (window.ResizeObserver) new ResizeObserver(size).observe(wrap);
-      }
+      xrTopScroll(tbl);
     }
     draw();
     sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Import cost report'),
-      el('p', { class: 'sub' }, `${fmt.n(nIn)} of ${fmt.n(rows.length)} articles in ${cr.source}, saved ${cr.file_date}${nOut ? `; ${fmt.n(nOut)} more (local KVIs) with competitor prices only, ZCDC S.P = today’s shelf price` : ''}. Columns as in the report. Click a row for the article; Esc leaves full screen.`))),
-      bar, msg, tbl);
-    allRows(!!CRV.all);
+      el('p', { class: 'sub' }, `${fmt.n(rs.length)} of ${fmt.n(rows.length)} articles in ${cr.source}, saved ${cr.file_date}${out ? ` (${fmt.n(out)} local articles are not in this report)` : ''}. Columns as in the report. Click a row for the article; Esc leaves full screen. Competitor prices: next step.`))),
+      bar, tbl);
+    view.apply();
     crBox.append(sec); });
   return el('div', { style: 'display:grid;gap:18px' },
     el('div', { class: 'kpis' }, kpi('Articles', fmt.n(rows.length), `${fmt.n(rows.filter((s) => s.shelf).length)} on the shelf`), kpi('Revenue, 52 weeks', fmt.usd(rev), 'with IVA, as recorded'),
       kpi('Margin after IVA', rev ? fmt.pct(gp / rev * 100, 1, false) : '–', 'at today’s price and cost, sales-weighted'), kpi('Sold below cost', fmt.n(below), 'articles in this selection', below ? 'down' : '')),
     crBox);
 }
+
+// ---------------------------------------------------------------- 3. Competitor prices
+/* the weekly benchmark Excel (NEWACO-SOP-3.1.1-A, sheet "Price Benchmark"): competitor stores are the price columns after
+   "Competitor article compared"; prices marked "Exclude store 1/2 (on promotion)" are left out. A CSV/Excel in the simple
+   template (Article Code, Competitor, Price, Date) is still read. */
+function loadXLSX() {
+  return window.XLSX ? Promise.resolve() : new Promise((ok, bad) => { const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+    sc.onload = ok; sc.onerror = () => bad(new Error('could not load the Excel reader (needs internet)')); document.head.append(sc); });
+}
+const benchDay = d3.utcFormat('%d %b %Y');
+function parseBench(aoa, fileName) {
+  const norm = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
+  const hi = aoa.findIndex((r) => r && r.some((v) => /^article ?code$/i.test(norm(v))));
+  if (hi < 0) return null;
+  const head = aoa[hi].map(norm), low = head.map((h) => h.toLowerCase());
+  const ci = low.findIndex((h) => /^article ?code$/.test(h));
+  let start = low.findIndex((h) => /competitor article/.test(h)); if (start < 0) start = low.findIndex((h) => /compared with/.test(h));
+  if (start < 0) throw new Error('no competitor price columns (expected after “Competitor article compared”)');
+  const stores = []; for (let j = start + 1; j < head.length && head[j]; j++) stores.push([j, head[j]]);
+  if (!stores.length) throw new Error('no competitor store names in the header');
+  const ex = low.map((h, j) => /exclude store/.test(h) ? j : -1).filter((j) => j >= 0), notes = low.map((h, j) => /compared with|competitor article/.test(h) ? j : -1).filter((j) => j >= 0);
+  let day = null;
+  aoa.slice(0, hi).forEach((r) => (r || []).forEach((v, j) => { if (!day && /benchmark date/i.test(norm(v))) { const d = (r.slice(j + 1).find((x) => x != null && norm(x) !== '')); if (d != null) day = d; } }));
+  let when = null;
+  if (typeof day === 'number') when = new Date(Math.round((day - 25569) * 864e5));
+  else if (day) { const m = norm(day).match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/); when = m ? new Date(Date.UTC(+m[3], +m[2] - 1, +m[1])) : null; }
+  const iso = when ? when.toISOString().slice(0, 10) : '';
+  const price = (v) => typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(/[^\d.,-]/g, '').replace(/\.(?=\d{3}\b)/g, '').replace(',', '.'));
+  const rows = [];
+  aoa.slice(hi + 1).forEach((r) => {
+    if (!r) return; const code = String(r[ci] ?? '').trim().replace(/\.0+$/, '').replace(/^0+/, ''); if (!/^\d+$/.test(code)) return;
+    const skip = new Set(ex.map((j) => norm(r[j])).filter(Boolean)), note = notes.map((j) => norm(r[j])).filter(Boolean).join('; ');
+    stores.forEach(([j, n]) => { const p = price(r[j]); if (p > 0 && !skip.has(n)) rows.push({ code, comp: n, price: p, date: iso, ...(note ? { note } : {}) }); });
+  });
+  if (!rows.length) throw new Error('no competitor prices found');
+  return { file: fileName, at: when ? benchDay(when) : 'date not given', stores: stores.map(([, n]) => n), rows };
+}
+function readBench(file) {
+  if (/\.(csv|txt)$/i.test(file.name)) return readTable(file).then((t) => { const rs = parseComp(t); return { file: file.name, at: new Date().toISOString().slice(0, 10), rows: rs }; });
+  return loadXLSX().then(() => file.arrayBuffer()).then((b) => {
+    const wb = XLSX.read(b), name = wb.SheetNames.find((n) => /price ?benchmark/i.test(n)) || wb.SheetNames[0];
+    const aoa = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: null });
+    return parseBench(aoa, file.name) || { file: file.name, at: new Date().toISOString().slice(0, 10), rows: parseComp(aoa) };
+  });
+}
+function compTable(rows, shown) {
+  const P = (s, n) => compLatest(s.code, n)?.price;
+  const lowest = new Map(rows.map((s) => { let b = null; shown.forEach((n) => { const p = P(s, n); if (p && (!b || p < b.p)) b = { p, n }; }); return [s.code, b]; }));
+  const note = (s) => (COMP.rows.find((r) => r.code === s.code && r.note) || {}).note || '';
+  const L = (s) => lowest.get(s.code);
+  const cols = [
+    ['Article\nCode', (s) => s.code], ['Description', (s) => s.name], ['Role', (s) => s.role || '–'], ['Compared with', (s) => note(s) || '–'],
+    ['Fresmart\nshelf price', (s) => s.price, (s) => fmt.n(s.price, 0)],
+    ['Lowest\ncomp price', (s) => L(s)?.p, (s) => L(s) ? fmt.n(L(s).p, 0) : '–'], ['Lowest price\nstore', (s) => L(s)?.n || '–'],
+    ['Diff\nvalue', (s) => L(s) ? s.price - L(s).p : null, (s) => L(s) ? el('span', { class: s.price > L(s).p ? 'down' : s.price < L(s).p ? 'up' : '' }, fmt.n(s.price - L(s).p, 0)) : '–'],
+    ['Diff %', (s) => L(s) ? (s.price / L(s).p - 1) * 100 : null, (s) => L(s) ? el('span', { class: s.price > L(s).p ? 'down' : s.price < L(s).p ? 'up' : '' }, fmt.pct((s.price / L(s).p - 1) * 100, 1)) : '–'],
+    ...shown.map((n) => [n, (s) => P(s, n), (s) => { const p = P(s, n); return p ? el('span', { class: p < s.price ? 'down' : '' }, fmt.n(p, 0)) : '–'; }]),
+  ];
+  const groups = [['Article', 4, 0], ['Fresmart (ZCDC)', 1, 1], ['Against the lowest competitor', 4, 3], [`Competitors (${shown.length})`, shown.length, 4]];
+  const num = (i) => i >= 4;
+  const thead = el('thead', {}, el('tr', { class: 'xr-groups' }, groups.map(([g, n, k]) => el('th', { colspan: n, class: 'xr-g' + k }, g))),
+    el('tr', {}, cols.map(([h], i) => el('th', { class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (num(i) ? 'num' : '') }, h))));
+  const tbody = el('tbody', {}, rows.map((s) => el('tr', { onclick: () => { SEL.code = s.code; store.set('sel', SEL); go('today'); } },
+    cols.map(([, get, f], i) => { const v = get(s); return el('td', { title: typeof v === 'string' ? v : null, class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (num(i) ? 'num' : '') }, f ? f(s) : v); }))));
+  return el('div', { class: 'xr-wrap' }, el('table', { class: 'xr' }, thead, tbody));
+}
+function compSelection() {
+  const out = el('div', { style: 'min-width:0' });
+  loadCR().then(() => {   // loads the built-in competitor file as well
+    const sec = el('section', { class: 'card xr-card' }), view = xrView(sec);
+    const bar = el('div', { class: 'xr-bar' }), msg = el('div', {}), tbl = el('div', {}), sub = el('p', { class: 'sub' }), kp = el('div', { class: 'kpis' });
+    const file = el('input', { type: 'file', accept: '.xlsx,.xls,.xlsb,.csv,.txt', hidden: true, onchange: (e) => { const f = e.target.files[0]; if (!f) return; e.target.value = '';
+      msg.replaceChildren(el('p', { class: 'note' }, `Reading ${f.name}…`));
+      readBench(f).then((c) => { COMP = c; store.set('comp', COMP); CRV.pick = []; store.set('crview', CRV);
+        const hit = new Set(c.rows.map((r) => r.code).filter((x) => BY_CODE.has(x)));
+        msg.replaceChildren(el('div', { class: 'banner ok' }, `${f.name}: benchmark of ${c.at}, ${fmt.n(compNames().length)} competitors, ${fmt.n(c.rows.length)} prices, ${fmt.n(hit.size)} of our articles matched. Kept in this browser.`)); draw(); })
+        .catch((x) => msg.replaceChildren(el('div', { class: 'banner warn' }, `Could not read ${f.name}: ${x.message}. Upload the weekly benchmark Excel in the same format as ${COMP0 ? COMP0.file : 'the current file'} (sheet “Price Benchmark”).`))); } });
+    function draw() {
+      const names = compNames(), shown = CRV.pick.length ? names.filter((n) => CRV.pick.includes(n)) : names;
+      const sel = SKUS.filter((s) => inSel(s) && (!SEL.code || s.code === SEL.code));
+      const rows = sel.filter((s) => COMP && COMP.rows.some((c) => c.code === s.code && shown.includes(c.comp))).sort((a, b) => b.rev - a.rev);
+      const pickBtn = (n) => el('button', { class: 'chip', 'aria-pressed': String(!CRV.pick.length || CRV.pick.includes(n)), onclick: () => {
+        const on = !CRV.pick.length ? names.filter((x) => x !== n) : CRV.pick.includes(n) ? CRV.pick.filter((x) => x !== n) : [...CRV.pick, n];
+        CRV.pick = on.length === names.length || !on.length ? [] : on; store.set('crview', CRV); draw(); } }, n);
+      const lowOf = (s) => d3.min(shown, (n) => compLatest(s.code, n)?.price);
+      const above = rows.filter((s) => s.price > lowOf(s)).length, belowN = rows.filter((s) => s.price < lowOf(s)).length;
+      kp.replaceChildren(kpi('Articles priced', fmt.n(rows.length), `of ${fmt.n(sel.length)} selected articles`), kpi('Competitors', fmt.n(shown.length), `of ${fmt.n(names.length)} in the file`),
+        kpi('We are higher', fmt.n(above), 'than the lowest competitor', above ? 'down' : ''), kpi('We are lower', fmt.n(belowN), 'than the lowest competitor', belowN ? 'up' : ''));
+      bar.replaceChildren(...[el('div', { class: 'xr-top' }, el('div', { class: 'xr-comp' },
+          el('button', { class: 'btn primary', onclick: () => file.click() }, '⬆ Upload latest competitor file'),
+          COMP ? el('span', { class: 'note' }, `${COMP.builtin ? 'Current file' : 'Uploaded'}: ${COMP.file}, benchmark of ${COMP.at}`) : el('span', { class: 'note' }, 'No competitor file yet.'),
+          COMP && !COMP.builtin ? el('button', { class: 'linkbtn', onclick: () => { if (confirm('Remove the uploaded file from this browser?')) { COMP = COMP0; store.set('comp', null); CRV.pick = []; msg.replaceChildren(); draw(); } } }, COMP0 ? `Remove upload (back to ${COMP0.file})` : 'Remove upload') : null),
+        rows.length ? view.btns : null),
+        names.length ? el('div', { class: 'chips' }, names.map(pickBtn)) : null, file].filter(Boolean));
+      sub.textContent = `Prices with IVA, Kz. Diff = Fresmart shelf price (Azure, today) minus the lowest competitor: red + we are higher, green − we are lower. A competitor price in red is below ours. Click a store to hide it; click a row for the article.`;
+      tbl.replaceChildren(rows.length ? compTable(rows, shown) : el('p', { class: 'note' }, 'No competitor price for these articles.'));
+      xrTopScroll(tbl);
+    }
+    draw();
+    sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Competitor prices'), sub)), bar, msg, tbl);
+    view.apply();
+    out.append(el('div', { style: 'display:grid;gap:18px' }, kp, sec));
+  });
+  return out;
+}
+V.competitors = () => {
+  const box = el('div', { style: 'display:grid;gap:18px' });
+  const filter = el('section', { class: 'card' });
+  function draw() {
+    filter.replaceChildren(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Choose articles'), el('p', { class: 'sub' }, 'Main group, then sub group, then short description, then the article'))),
+      hierFilter(SEL, draw, { article: true }));
+    box.replaceChildren(compSelection());
+  }
+  draw();
+  return [head('Step 3', 'Competitor prices', 'What each competitor charges for our articles against today’s Fresmart shelf price. Upload the latest weekly benchmark (same Excel format) to refresh it.'), filter, box];
+};
 function todayArticle(s) {
   const wrap = el('div', { style: 'display:grid;gap:18px' });
   const priceBox = el('div', { class: 'chart' }), unitBox = el('div', { class: 'chart' });
@@ -538,7 +630,7 @@ V.elasticity = () => {
     box.replaceChildren(SEL.code && BY_CODE.get(SEL.code) ? elasArticle(BY_CODE.get(SEL.code)) : elasSelection());
   }
   draw();
-  return [head('Step 3', 'Price elasticity', 'How strongly customers react to a price change for each article: what it means, how sure we are, and where the evidence ends.'),
+  return [head('Step 4', 'Price elasticity', 'How strongly customers react to a price change for each article: what it means, how sure we are, and where the evidence ends.'),
     el('div', { class: 'explain' }, el('b', {}, 'What the number means. '), 'Price elasticity is the % change in units for a 1% change in price. At ', el('b', {}, '−1.0'),
       ', a 10% rise loses about 10% of units. At ', el('b', {}, '−0.3'), ' customers barely react (a rise is safe for profit); at ', el('b', {}, '−2.5'),
       ' they react strongly (a rise loses profit, a cut may win it). Rises and cuts are measured apart, because customers often react more to one than the other.'), filter, box];
@@ -695,7 +787,7 @@ V.forecast = () => {
       el('div', { class: 'kpis' }, kpi('Gain, likely', fmt.usd(r.gain), `official plan ${fmt.usd(M.plan.gain)}`), kpi('Gain, cautious', fmt.usd(r.gainS), 'customers react 1.5x'), kpi('Price rises', fmt.n(r.rises), `${fmt.n(r.cuts)} cuts`),
         kpi('Basket rise', fmt.pct(r.basket, 2), `cap ${r.t.basket}%`), kpi('Units', fmt.pct(r.unitsPct), 'articles priced')),
       el('p', { class: 'note' }, 'Your plan is built here in the browser from each article’s own sales: it leaves out shoppers switching between brands, the sub-group profit check and shelf-price endings, so it differs a little from the official plan. To make it official, the optimiser is re-run in Python with your forecast and limits.'))); }
-  return [head('Step 4', 'Forecast & target', 'Use our forecast or upload your own, set the profit you want and the limits, and build a plan.'), out];
+  return [head('Step 5', 'Forecast & target', 'Use our forecast or upload your own, set the profit you want and the limits, and build a plan.'), out];
 };
 
 // ---------------------------------------------------------------- 5. Promotions
@@ -748,7 +840,7 @@ V.promos = () => {
       { h: 'GP, net', num: 1, f: (r) => el('b', { class: r.c.net < 0 ? 'down' : 'up' }, fmt.usdSigned(r.c.net)) }, { h: 'Watch', f: (r) => el('div', { class: 'chips' }, warn(r)) },
       { h: '', f: (r) => el('button', { class: 'btn', onclick: () => { PROMO.items = PROMO.items.filter((i) => i.code !== r.code); save(); render(); } }, 'Remove') }] }) : null,
     el('p', { class: 'note' }, 'Estimated from each article’s price-cut elasticity; the range uses customers reacting a third less to 1.5x more. Fresmart’s promotion history is not in the data yet, so short promotions may lift more (stock-up buying) or less than shown. "Net" takes off the profit of sales that switch over from sub-group rivals.')));
-  return [head('Step 5', 'Promotions', 'Try a promotion: pick articles, a discount and the weeks, and see units and profit before it runs.'), out];
+  return [head('Step 6', 'Promotions', 'Try a promotion: pick articles, a discount and the weeks, and see units and profit before it runs.'), out];
 };
 
 const PL = { q: '', wave: '', role: '', group: '', sub: '', sd: '', code: '', conf: '', dir: 'changed', plan: 'official' };
@@ -788,7 +880,7 @@ V.prices = () => {
   const dirChips = el('div', { class: 'chips' }, chip('dir', 'changed', 'Price changes', all.filter((s) => s.chg).length), chip('dir', 'held', 'On shelf, held', all.filter((s) => !s.chg && s.shelf).length),
     chip('dir', 'flags', 'Changes with flags', all.filter((s) => s.chg && s.flags > 0).length), chip('dir', 'off', 'Not on shelf', all.filter((s) => !s.shelf).length), chip('dir', 'all', 'All', all.length));
   later(refresh);
-  return [head('Step 6', 'Recommended price', 'Today’s shelf price and the recommended price for every active article, with its expected effect. Click a row for the full detail.', planSeg, exportBtn),
+  return [head('Step 7', 'Recommended price', 'Today’s shelf price and the recommended price for every active article, with its expected effect. Click a row for the full detail.', planSeg, exportBtn),
     PL.plan === 'custom' ? el('div', { class: 'banner info' }, `Showing your plan from the Forecast & target page: ${fmt.n(FC.result.rises)} rises, gain ${fmt.usd(FC.result.gain)} a year. It is built from each article’s own sales, without brand switching or price endings.`) : null,
     el('section', { class: 'card' }, hier, dirChips,
       el('div', { class: 'toolbar' }, el('input', { class: 'inp grow', type: 'search', placeholder: 'Search name or code', value: PL.q, oninput: (e) => { PL.q = e.target.value.trim().toLowerCase(); refresh(); } }),
@@ -1017,7 +1109,7 @@ function flowBar(id) {
   const i = FLOW.indexOf(id); const all = DONE.length === FLOW.length;
   return el('div', { class: 'flow-bar' }, el('div', { class: 'flow-steps' }, FLOW.map((f, j) => el('button', { class: 'flow-step' + (DONE.includes(f) ? ' done' : '') + (f === id ? ' cur' : ''), disabled: locked(f) || null,
       title: locked(f) ? 'Confirm the steps before to open this' : TITLES[f], onclick: () => go(f) }, el('span', { class: 'flow-n' }, DONE.includes(f) ? '✓' : locked(f) ? '🔒' : String(j + 1)), el('span', { class: 'flow-t' }, TITLES[f])))),
-    el('div', { class: 'flow-meta' }, all ? 'All 8 steps confirmed' : `Step ${i + 1} of ${FLOW.length}`, DONE.length ? el('button', { class: 'linkbtn', onclick: () => { if (confirm('Lock all steps again and start from the Overview?')) flowReset(); } }, 'Start again') : null));
+    el('div', { class: 'flow-meta' }, all ? `All ${FLOW.length} steps confirmed` : `Step ${i + 1} of ${FLOW.length}`, DONE.length ? el('button', { class: 'linkbtn', onclick: () => { if (confirm('Lock all steps again and start from the Overview?')) flowReset(); } }, 'Start again') : null));
 }
 function flowFoot(id) {
   const i = FLOW.indexOf(id), done = DONE.includes(id), last = i === FLOW.length - 1;
