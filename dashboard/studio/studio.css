@@ -322,3 +322,13 @@ body.xr-lock { overflow: hidden; }
 .xr-card:not(.xr-full) .xr-bar { position: sticky; top: 0; z-index: 5; background: var(--panel); padding: 8px 0; }
 .xr-card.xr-all:not(.xr-full) .xr-wrap { max-height: none; }
 .xr-card.xr-full .xr-view .btn:last-child { display: none; }
+/* clear scrollbars on the cost report table (and the extra one above it) */
+.xr-top-scroll { overflow-x: auto; overflow-y: hidden; height: 16px; margin-bottom: 6px; }
+.xr-top-scroll-in { height: 1px; }
+.xr-wrap, .xr-top-scroll { scrollbar-width: auto; scrollbar-color: var(--plum-600) var(--line-2); }
+.xr-wrap::-webkit-scrollbar, .xr-top-scroll::-webkit-scrollbar { width: 14px; height: 14px; }
+.xr-wrap::-webkit-scrollbar-track, .xr-top-scroll::-webkit-scrollbar-track { background: var(--line-2); border-radius: 8px; }
+.xr-wrap::-webkit-scrollbar-thumb, .xr-top-scroll::-webkit-scrollbar-thumb { background: var(--plum-600); border-radius: 8px; border: 3px solid var(--line-2); }
+.xr-wrap::-webkit-scrollbar-thumb:hover, .xr-top-scroll::-webkit-scrollbar-thumb:hover { background: var(--plum); }
+.xr-wrap::-webkit-scrollbar-corner { background: var(--line-2); }
+.xr-card.xr-full > div:last-child { flex: 1; min-height: 0; display: flex; flex-direction: column; }

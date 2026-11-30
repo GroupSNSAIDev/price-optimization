@@ -475,6 +475,17 @@ function todaySelection() {
           names.length ? el('div', { class: 'chips' }, names.map(pickBtn)) : null,
           COMP && !COMP.builtin ? el('button', { class: 'linkbtn', onclick: () => { if (confirm('Remove the uploaded competitor prices from this browser?')) { COMP = COMP0; store.set('comp', null); CRV.pick = []; msg.replaceChildren(); save(); } } }, COMP0 ? `Remove upload (back to ${COMP0.file})` : 'Remove competitor data') : null) : null, file].filter(Boolean));
       tbl.replaceChildren(rs.length ? crTable(rs) : el('p', { class: 'note' }, 'None of these articles is in the report.'));
+      // a second horizontal scrollbar above the table, kept in step with the table's own
+      const wrap = tbl.querySelector('.xr-wrap');
+      if (wrap) {
+        const inner = el('div', { class: 'xr-top-scroll-in' }), top = el('div', { class: 'xr-top-scroll' }, inner);
+        let lock = false;
+        const sync = (from, to) => () => { if (lock) { lock = false; return; } lock = true; to.scrollLeft = from.scrollLeft; };
+        top.addEventListener('scroll', sync(top, wrap)); wrap.addEventListener('scroll', sync(wrap, top));
+        const size = () => { inner.style.width = wrap.scrollWidth + 'px'; top.style.display = wrap.scrollWidth > wrap.clientWidth + 1 ? '' : 'none'; };
+        tbl.prepend(top); requestAnimationFrame(size);
+        if (window.ResizeObserver) new ResizeObserver(size).observe(wrap);
+      }
     }
     draw();
     sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Import cost report'),
