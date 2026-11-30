@@ -316,3 +316,9 @@ body.xr-lock { overflow: hidden; }
 .main { min-width: 0; }
 .content, .content div[style*="grid"] > * { min-width: 0; }
 .card > * { min-width: 0; }
+/* table view buttons: next to the table, kept in view while scrolling the page */
+.xr-top { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.xr-view { display: flex; gap: 8px; }
+.xr-card:not(.xr-full) .xr-bar { position: sticky; top: 0; z-index: 5; background: var(--panel); padding: 8px 0; }
+.xr-card.xr-all:not(.xr-full) .xr-wrap { max-height: none; }
+.xr-card.xr-full .xr-view .btn:last-child { display: none; }

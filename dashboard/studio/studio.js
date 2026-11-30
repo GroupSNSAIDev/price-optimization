@@ -448,7 +448,11 @@ function todaySelection() {
       .map((s) => cr.by.get(s.code) || { 'Article Code': s.code, 'Description (EN)': s.name, 'Short Discription': 'not in the import cost report', 'ZCDC\nS.P': s.price });
     const sec = el('section', { class: 'card xr-card' });
     const full = (on) => { sec.classList.toggle('xr-full', on); document.body.classList.toggle('xr-lock', on); btn.textContent = on ? '✕ Exit full screen' : '⛶ Full screen'; };
-    const btn = el('button', { class: 'btn', onclick: () => full(!sec.classList.contains('xr-full')) }, '⛶ Full screen');
+    const btn = el('button', { class: 'btn primary', onclick: () => full(!sec.classList.contains('xr-full')) }, '⛶ Full screen');
+    // all rows: the table grows to its full length instead of scrolling inside the card
+    const allRows = (on) => { sec.classList.toggle('xr-all', on); allBtn.textContent = on ? '↥ Compact table' : '↧ Show all rows'; };
+    const allBtn = el('button', { class: 'btn', onclick: () => { CRV.all = !CRV.all; store.set('crview', CRV); allRows(CRV.all); } }, '↧ Show all rows');
+    const viewBtns = el('div', { class: 'xr-view' }, btn, allBtn);
     const esc = (e) => { if (e.key === 'Escape' && sec.classList.contains('xr-full')) full(false); if (!sec.isConnected) removeEventListener('keydown', esc); };
     addEventListener('keydown', esc);
     const tbl = el('div', {}), bar = el('div', { class: 'xr-bar' }), msg = el('div', {});
@@ -465,7 +469,7 @@ function todaySelection() {
       const pickBtn = (n) => el('button', { class: 'chip', 'aria-pressed': String(!CRV.pick.length || CRV.pick.includes(n)), onclick: () => {
         const on = !CRV.pick.length ? names.filter((x) => x !== n) : CRV.pick.includes(n) ? CRV.pick.filter((x) => x !== n) : [...CRV.pick, n];
         CRV.pick = on.length === names.length ? [] : on; save(); } }, n);
-      bar.replaceChildren(...[el('div', { class: 'chips' }, el('button', { class: 'chip', 'aria-pressed': 'true', disabled: true }, 'Fresmart (ZCDC)'), toggle('sak', '+ Sakidila (VNCS)'), toggle('comp', '+ Competitors')),
+      bar.replaceChildren(...[el('div', { class: 'xr-top' }, el('div', { class: 'chips' }, el('button', { class: 'chip', 'aria-pressed': 'true', disabled: true }, 'Fresmart (ZCDC)'), toggle('sak', '+ Sakidila (VNCS)'), toggle('comp', '+ Competitors')), rs.length ? viewBtns : null),
         CRV.comp ? el('div', { class: 'xr-comp' }, el('button', { class: 'btn primary', onclick: () => file.click() }, '⬆ Upload competitor prices'), el('button', { class: 'btn', onclick: tmpl }, '↓ Template'),
           COMP ? el('span', { class: 'note' }, COMP.builtin ? `${COMP.file}: benchmark of ${COMP.at}, ${COMP.stores.length} stores` : `${COMP.file}, loaded ${COMP.at}`) : el('span', { class: 'note' }, 'No competitor prices yet: download the template, fill it in, and upload it (CSV or Excel).'),
           names.length ? el('div', { class: 'chips' }, names.map(pickBtn)) : null,
@@ -474,8 +478,9 @@ function todaySelection() {
     }
     draw();
     sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Import cost report'),
-      el('p', { class: 'sub' }, `${fmt.n(nIn)} of ${fmt.n(rows.length)} articles in ${cr.source}, saved ${cr.file_date}${nOut ? `; ${fmt.n(nOut)} more (local KVIs) with competitor prices only, ZCDC S.P = today’s shelf price` : ''}. Columns as in the report. Click a row for the article; Esc leaves full screen.`)), rs.length ? btn : null),
+      el('p', { class: 'sub' }, `${fmt.n(nIn)} of ${fmt.n(rows.length)} articles in ${cr.source}, saved ${cr.file_date}${nOut ? `; ${fmt.n(nOut)} more (local KVIs) with competitor prices only, ZCDC S.P = today’s shelf price` : ''}. Columns as in the report. Click a row for the article; Esc leaves full screen.`))),
       bar, msg, tbl);
+    allRows(!!CRV.all);
     crBox.append(sec); });
   return el('div', { style: 'display:grid;gap:18px' },
     el('div', { class: 'kpis' }, kpi('Articles', fmt.n(rows.length), `${fmt.n(rows.filter((s) => s.shelf).length)} on the shelf`), kpi('Revenue, 52 weeks', fmt.usd(rev), 'with IVA, as recorded'),
