@@ -28,7 +28,7 @@ const fmt = {
 };
 const pill = (text, tone = '') => el('span', { class: 'pill ' + tone }, text);
 const chgPill = (v) => v > 0 ? pill(fmt.pct(v), 'plum') : v < 0 ? pill(fmt.pct(v), 'warn') : pill('Hold');
-const WAVE_COLOR = { 'Wave 1': 'var(--plum)', 'Review then Wave 1': 'var(--gold-400)', 'Test': 'var(--navy)', 'Hold': 'var(--plum-200)' };
+const WAVE_COLOR = { 'Wave 1': 'var(--plum)', 'Review then Wave 1': 'var(--gold-400)', 'Test': 'var(--navy)', 'Hold': 'var(--plum-200)', 'Re-price': 'var(--bad)' };
 const tip = $('#tip');
 function showTip(ev, title, rows) {
   tip.replaceChildren(el('div', { class: 'th' }, title), ...rows.map(([k, v]) => el('div', { class: 'tr' }, el('span', {}, k), el('span', {}, v))));
@@ -287,7 +287,8 @@ V.overview = () => {
 
 // ---------------------------------------------------------------- article hierarchy: Main group › Sub group › Short description › article
 const pathEl = (s, extra) => el('div', { class: 'path' }, el('span', {}, s.group), el('span', {}, s.sub), el('span', {}, s.sd), extra ? el('span', {}, extra) : null);
-const artCell = (s) => el('div', { class: 'art' }, el('div', { class: 'name' }, s.name), pathEl(s, s.code));
+const ROLE_TONE = { KVI: 'plum', 'Fast mover': 'gold', 'Medium mover': '' };
+const artCell = (s) => el('div', { class: 'art' }, el('div', { class: 'name' }, s.name, s.role ? el('span', { class: 'pill ' + ROLE_TONE[s.role], style: 'margin-left:8px' }, s.role) : null), pathEl(s, s.code));
 const artCellRaw = (code, name) => { const s = BY_CODE.get(String(code)); return s ? artCell(s) : el('div', { class: 'art' }, el('div', { class: 'name' }, name), el('div', { class: 'path' }, String(code))); };
 const bandOf = (e) => e == null ? 'Not measured' : e <= -2 ? 'Highly elastic' : e <= -1 ? 'Elastic' : e <= -0.5 ? 'Moderate' : 'Inelastic';
 const BAND_TONE = { 'Highly elastic': 'bad', Elastic: 'warn', Moderate: 'plum', Inelastic: 'ok', 'Not measured': '' };
@@ -333,20 +334,153 @@ V.today = () => {
   draw();
   return [head('Step 2', 'Today’s price', 'Where each article stands today: shelf price, cost, margin after IVA, sales and its price history.'), filter, box];
 };
+/* import cost report (scripts/import_cost_report.py): ZCDC = Fresmart, VNCS = Sakidila wholesale; columns keep the report's own names */
+let CR;
+function loadCR() { return CR !== undefined ? Promise.resolve(CR) : getJSON('data/competitors.json').then((c) => { COMP0 = c; if (!COMP) COMP = c; }, () => null).then(() => getJSON('data/cost_report.json')).then((j) => { j.by = new Map(j.rows.map((r) => [String(r[0]), Object.fromEntries(j.columns.map((c, i) => [c, r[i]]))])); CR = j; return j; }).catch(() => { CR = null; return null; }); }
+const crName = (c) => c.replace(/\s*\n\s*/g, '\n').trim();
+function crVal(c, v) {
+  if (v == null || v === '') return '–';
+  if (CR.pct.includes(c)) return typeof v === 'number' ? fmt.pct(v * 100, 1, false) : v;
+  if (typeof v !== 'number') return String(v).trim();
+  return /STK|ON_WAY/.test(c) ? fmt.n(v, Math.abs(v) < 100 && v % 1 ? 1 : 0) : fmt.n(v, 0);
+}
+/* which blocks the cost report shows: Fresmart always; Sakidila (with the comparison) and competitors on request */
+const CRV = store.get('crview', { sak: false, comp: false, pick: [] });
+/* competitor prices uploaded by the user (CSV or Excel), kept in this browser: { file, at, rows: [{ code, comp, price, date }] } */
+let COMP0 = null, COMP = store.get('comp', null);   // COMP0: the weekly benchmark built into the studio (scripts/import_competitors.py)
+const compNames = () => COMP ? [...new Set(COMP.rows.map((r) => r.comp))].sort() : [];
+function compLatest(code, name) {   // the newest price of one competitor for one article
+  const rs = COMP ? COMP.rows.filter((r) => r.code === code && r.comp === name) : [];
+  return rs.sort((x, y) => String(y.date || '').localeCompare(String(x.date || '')))[0];
+}
+function crTable(rows) {
+  const art = CR.table.slice(0, 5), shown = (CRV.pick.length ? CRV.pick : compNames()).filter((n) => compNames().includes(n));
+  const blocks = [['Article', art, 0], ['Fresmart (ZCDC)', CR.fresmart, 1]];
+  if (CRV.sak) blocks.push(['Sakidila (VNCS)', CR.sakidila, 2], ['Comparison and action', CR.compare, 3]);
+  const comp = CRV.comp && COMP ? shown : [];
+  const cols = blocks.flatMap(([, cs]) => cs.map((h) => ({ h, name: crName(h), get: (r) => r[h], fmt: (r) => crVal(h, r[h]) })));
+  const zsp = (r) => r['ZCDC\nS.P'];
+  comp.forEach((n) => cols.push(
+    { h: n + ' price', name: `${n}\nprice`, comp: 1, get: (r) => compLatest(String(r['Article Code']), n)?.price,
+      fmt: (r) => { const c = compLatest(String(r['Article Code']), n); return c ? fmt.n(c.price, 0) : '–'; } },
+    { h: n + ' vs', name: `${n}\nvs ZCDC S.P`, comp: 1, get: (r) => { const c = compLatest(String(r['Article Code']), n); return c && zsp(r) ? (c.price / zsp(r) - 1) * 100 : null; },
+      fmt: (r) => { const c = compLatest(String(r['Article Code']), n); const z = zsp(r); return c && z ? el('span', { class: c.price < z ? 'down' : 'up' }, fmt.pct((c.price / z - 1) * 100, 1)) : '–'; } }));
+  if (comp.length) blocks.push([`Competitors (${comp.length})`, comp.flatMap((n) => [n, n]), 4]);
+  const num = (c) => CR.pct.includes(c.h) || c.comp || rows.some((r) => typeof c.get(r) === 'number');
+  const thead = el('thead', {}, el('tr', { class: 'xr-groups' }, blocks.map(([g, cs, k]) => el('th', { colspan: cs.length, class: 'xr-g' + k }, g))),
+    el('tr', {}, cols.map((c, i) => el('th', { class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (num(c) ? 'num' : '') }, c.name))));
+  const tbody = el('tbody', {}, rows.map((r) => el('tr', { onclick: () => { SEL.code = String(r['Article Code']); store.set('sel', SEL); render(); } },
+    cols.map((c, i) => { const v = c.get(r); return el('td', { title: typeof v === 'string' ? v.trim() : null, class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (num(c) ? 'num' : '') + (/REMARK/.test(c.h) && /NO STOCK/.test(v || '') ? ' down' : '') }, c.fmt(r)); }))));
+  return el('div', { class: 'xr-wrap' }, el('table', { class: 'xr' }, thead, tbody));
+}
+/* competitor file: long (Article Code, Competitor, Price[, Date]) or wide (Article Code + one price column per competitor) */
+function parseComp(table) {
+  const head = table[0].map((h) => String(h ?? '').trim()), low = head.map((h) => h.toLowerCase());
+  const ci = low.findIndex((h) => /article|code|sku/.test(h) && !/desc/.test(h));
+  if (ci < 0) throw new Error('no Article Code column');
+  const ni = low.findIndex((h) => /compet|retailer|chain|store name|shop/.test(h)), pi = low.findIndex((h) => /price|preço|preco/.test(h)), di = low.findIndex((h) => /date|data/.test(h));
+  const code = (v) => String(v ?? '').trim().replace(/\.0+$/, '').replace(/^0+/, '');
+  const price = (v) => {   // 38.500,00 / 38,500.00 / 38500 / 39.990 (Kz, thousands with a dot)
+    if (typeof v === 'number') return v;
+    let t = String(v ?? '').replace(/[^\d.,-]/g, '');
+    if (t.includes('.') && t.includes(',')) t = t.lastIndexOf(',') > t.lastIndexOf('.') ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+    else if (t.includes(',')) t = /^-?\d{1,3}(,\d{3})+$/.test(t) ? t.replace(/,/g, '') : t.replace(',', '.');
+    else if (/^-?\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+    return parseFloat(t);
+  };
+  const out = [];
+  if (ni >= 0 && pi >= 0) table.slice(1).forEach((r) => { const c = code(r[ci]), p = price(r[pi]), n = String(r[ni] ?? '').trim(); if (c && n && p > 0) out.push({ code: c, comp: n, price: p, date: di >= 0 ? String(r[di] ?? '').trim() : '' }); });
+  else head.forEach((h, j) => { if (j === ci || j === di || /desc|name|group|short|iva|uom|unit/.test(low[j])) return;
+    table.slice(1).forEach((r) => { const c = code(r[ci]), p = price(r[j]); if (c && p > 0) out.push({ code: c, comp: h, price: p, date: di >= 0 ? String(r[di] ?? '').trim() : '' }); }); });
+  if (!out.length) throw new Error('no prices found');
+  return out;
+}
+function splitCsv(line, sep) {
+  const out = []; let cur = '', q = false;
+  for (let i = 0; i < line.length; i++) { const ch = line[i];
+    if (q) { if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; }
+    else if (ch === '"') q = true; else if (ch === sep) { out.push(cur); cur = ''; } else cur += ch; }
+  out.push(cur); return out;
+}
+function readTable(file) {   // CSV in the browser; Excel through SheetJS (loaded on first use)
+  if (/\.(csv|txt)$/i.test(file.name)) return file.text().then((t) => { const lines = t.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim());
+    const sep = (lines[0].split(';').length > lines[0].split(',').length) ? ';' : ','; return lines.map((l) => splitCsv(l, sep)); });
+  const lib = window.XLSX ? Promise.resolve() : new Promise((ok, bad) => { const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+    sc.onload = ok; sc.onerror = () => bad(new Error('could not load the Excel reader; save the file as CSV')); document.head.append(sc); });
+  return lib.then(() => file.arrayBuffer()).then((b) => { const wb = XLSX.read(b); return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null }); });
+}
+function compCard(s, r) {
+  if (!CRV.comp || !COMP) return null;
+  const z = r['ZCDC\nS.P'], cs = compNames().map((n) => [n, compLatest(s.code, n)]).filter(([, c]) => c);
+  if (!cs.length) return card('Competitor prices', COMP.builtin ? `${COMP.file}, benchmark of ${COMP.at}` : `${COMP.file}, loaded ${COMP.at}`, el('p', { class: 'note' }, 'No competitor price for this article in the competitor file.'));
+  return card('Competitor prices', COMP.builtin ? `${COMP.file}, benchmark of ${COMP.at}` : `${COMP.file}, loaded ${COMP.at}`, el('div', { class: 'kpis' }, cs.map(([n, c]) =>
+    kpi(n, fmt.kz(c.price), `${z ? fmt.pct((c.price / z - 1) * 100, 1) + ' vs ZCDC S.P' : ''}${c.date ? ' · ' + c.date : ''}${c.note ? ' · ' + c.note : ''}`, z && c.price < z ? 'down' : ''))));
+}
+function crCard(s) {
+  const box = el('div', {});
+  loadCR().then((cr) => {
+    if (!cr) { box.append(el('p', { class: 'note' }, 'No import cost report loaded (run scripts/import_cost_report.py).')); return; }
+    const r = cr.by.get(s.code);
+    if (!r) { box.append(el('div', { style: 'display:grid;gap:18px' }, card('Import cost report', `${cr.source}, ${cr.file_date}`, el('p', { class: 'note' }, 'This article is not in the import cost report.')), compCard(s, { 'ZCDC\nS.P': s.price }))); return; }
+    const block = (title, sub, keys, tone) => card(title, sub, el('div', { class: 'kpis' }, keys.map(([k, label, note]) => kpi(label, crVal(k, r[k]), note || crName(k).replace('\n', ' '), tone && tone(k, r[k])))));
+    const stockTone = (k, v) => /REMARK/.test(k) && /NO STOCK/.test(v || '') ? 'down' : '';
+    box.append(el('div', { style: 'display:grid;gap:18px' },
+      block('Fresmart pricing (ZCDC)', `From ${cr.source}, saved ${cr.file_date}`, [['ZCDC\nC.P', 'Cost price (C.P)'], ['ZCDC\nS.P', 'Selling price (S.P)', `shelf price in Azure ${fmt.kz(s.price)}${s.price_date ? ' on ' + s.price_date : ''}`], ['ZCDC\nGP%', 'GP%'],
+        ['ZCDC\nSTK', 'Latest stock'], ['ZNCS\nSTK REMARK', 'Stock remark'], ['FM\nON_WAY', 'Upcoming stock (on the way)']], stockTone),
+      !CRV.sak ? null : block('Sakidila pricing (VNCS)', 'Wholesale', [['VNCS\nC.P', 'Cost price (C.P)'], ['VNCS\nS.P', 'Selling price (S.P)'], ['VNCS\nGP%', 'GP%'],
+        ['VNCS \nSTK', 'Latest stock'], ['VNCS\nSTK REMARK', 'Stock remark'], ['TT\nON_WAY', 'Upcoming stock (on the way)']], stockTone),
+      !CRV.sak ? null : block('Comparison and action', 'As given in the report', cr.compare.map((k) => [k, crName(k).replace('\n', ' ')])),
+      compCard(s, r),
+      card('Article in the report', `${r.Sheet || ''}`, el('div', { class: 'kpis' }, ['CTN Pack', 'Article Type', 'Import/Local', 'HS CODE', 'ACTIVE(Y/N)', 'BRAND', 'IVA', 'Purchase Group', 'Merch-Category'].map((k) => kpi(k, crVal(k, r[k]), ''))))));
+  });
+  return box;
+}
 function todaySelection() {
   const rows = SKUS.filter((s) => inSel(s));
   const rev = d3.sum(rows, (s) => s.rev), gp = d3.sum(rows, (s) => s.rev * (s.m_now || 0) / 100);
   const below = rows.filter((s) => s.m_now != null && s.m_now < 0).length;
-  const table = dataTable({ rows, sort: { k: 'rev', dir: -1 }, pageSize: 100, onRow: (r) => { SEL.code = r.code; store.set('sel', SEL); render(); }, cols: [
-    { h: 'Article', key: 'name', f: artCell }, { h: 'Shelf price today', key: 'price', num: 1, f: (r) => fmt.kz(r.price) },
-    { h: 'Margin after IVA', key: 'm_now', num: 1, f: (r) => r.m_now == null ? '–' : el('span', { class: r.m_now < 0 ? 'down' : '' }, fmt.pct(r.m_now, 1, false)) },
-    { h: 'Revenue, 52 wks', key: 'rev', num: 1, f: (r) => fmt.usd(r.rev) }, { h: 'Stores', key: 'stores', num: 1, f: (r) => fmt.n(r.stores) },
-    { h: 'Price moved, 26 wks', key: 'repriced', num: 1, f: (r) => r.repriced == null ? '–' : fmt.pct(r.repriced) },
-    { h: 'Status', key: 'shelf', f: (r) => r.shelf ? pill('On shelf', 'ok') : pill('Not on shelf', 'bad') }] });
+  const crBox = el('div', { style: 'min-width:0' });
+  loadCR().then((cr) => { if (!cr) return;
+    // articles outside the import cost report (local KVIs) join the table when the competitor file prices them; only our shelf price is known
+    const benchOnly = (s) => !cr.by.has(s.code) && COMP && COMP.rows.some((c) => c.code === s.code);
+    const nIn = rows.filter((s) => cr.by.has(s.code)).length, nOut = rows.filter(benchOnly).length;
+    const rs = rows.filter((s) => cr.by.has(s.code) || benchOnly(s)).sort((a, b) => b.rev - a.rev)
+      .map((s) => cr.by.get(s.code) || { 'Article Code': s.code, 'Description (EN)': s.name, 'Short Discription': 'not in the import cost report', 'ZCDC\nS.P': s.price });
+    const sec = el('section', { class: 'card xr-card' });
+    const full = (on) => { sec.classList.toggle('xr-full', on); document.body.classList.toggle('xr-lock', on); btn.textContent = on ? '✕ Exit full screen' : '⛶ Full screen'; };
+    const btn = el('button', { class: 'btn', onclick: () => full(!sec.classList.contains('xr-full')) }, '⛶ Full screen');
+    const esc = (e) => { if (e.key === 'Escape' && sec.classList.contains('xr-full')) full(false); if (!sec.isConnected) removeEventListener('keydown', esc); };
+    addEventListener('keydown', esc);
+    const tbl = el('div', {}), bar = el('div', { class: 'xr-bar' }), msg = el('div', {});
+    const save = () => { store.set('crview', CRV); draw(); };
+    const file = el('input', { type: 'file', accept: '.csv,.txt,.xlsx,.xls,.xlsb', hidden: true, onchange: (e) => { const f = e.target.files[0]; if (!f) return; e.target.value = '';
+      readTable(f).then(parseComp).then((rs2) => { COMP = { file: f.name, at: new Date().toISOString().slice(0, 10), rows: rs2 }; store.set('comp', COMP); CRV.comp = true; CRV.pick = [];
+        const hit = new Set(rs2.map((r) => r.code).filter((c) => cr.by.has(c)));
+        msg.replaceChildren(el('div', { class: 'banner ok' }, `${f.name}: ${fmt.n(rs2.length)} prices, ${fmt.n(compNames().length)} competitors, ${fmt.n(hit.size)} articles matched in the report.`)); save(); })
+        .catch((x) => msg.replaceChildren(el('div', { class: 'banner warn' }, `Could not read ${f.name}: ${x.message}. Use the template: Article Code, Competitor, Price (Kz, with IVA), Date.`))); } });
+    const tmpl = () => csvDownload('competitor_prices_template.csv', [['Article Code', (r) => r['Article Code']], ['Description (EN)', (r) => r['Description (EN)']], ['Competitor', () => ''], ['Price (Kz, with IVA)', () => ''], ['Date', () => '']], rs);
+    const toggle = (key, label) => el('button', { class: 'chip', 'aria-pressed': String(!!CRV[key]), onclick: () => { CRV[key] = !CRV[key]; save(); } }, label);
+    function draw() {
+      const names = compNames();
+      const pickBtn = (n) => el('button', { class: 'chip', 'aria-pressed': String(!CRV.pick.length || CRV.pick.includes(n)), onclick: () => {
+        const on = !CRV.pick.length ? names.filter((x) => x !== n) : CRV.pick.includes(n) ? CRV.pick.filter((x) => x !== n) : [...CRV.pick, n];
+        CRV.pick = on.length === names.length ? [] : on; save(); } }, n);
+      bar.replaceChildren(...[el('div', { class: 'chips' }, el('button', { class: 'chip', 'aria-pressed': 'true', disabled: true }, 'Fresmart (ZCDC)'), toggle('sak', '+ Sakidila (VNCS)'), toggle('comp', '+ Competitors')),
+        CRV.comp ? el('div', { class: 'xr-comp' }, el('button', { class: 'btn primary', onclick: () => file.click() }, '⬆ Upload competitor prices'), el('button', { class: 'btn', onclick: tmpl }, '↓ Template'),
+          COMP ? el('span', { class: 'note' }, COMP.builtin ? `${COMP.file}: benchmark of ${COMP.at}, ${COMP.stores.length} stores` : `${COMP.file}, loaded ${COMP.at}`) : el('span', { class: 'note' }, 'No competitor prices yet: download the template, fill it in, and upload it (CSV or Excel).'),
+          names.length ? el('div', { class: 'chips' }, names.map(pickBtn)) : null,
+          COMP && !COMP.builtin ? el('button', { class: 'linkbtn', onclick: () => { if (confirm('Remove the uploaded competitor prices from this browser?')) { COMP = COMP0; store.set('comp', null); CRV.pick = []; msg.replaceChildren(); save(); } } }, COMP0 ? `Remove upload (back to ${COMP0.file})` : 'Remove competitor data') : null) : null, file].filter(Boolean));
+      tbl.replaceChildren(rs.length ? crTable(rs) : el('p', { class: 'note' }, 'None of these articles is in the report.'));
+    }
+    draw();
+    sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Import cost report'),
+      el('p', { class: 'sub' }, `${fmt.n(nIn)} of ${fmt.n(rows.length)} articles in ${cr.source}, saved ${cr.file_date}${nOut ? `; ${fmt.n(nOut)} more (local KVIs) with competitor prices only, ZCDC S.P = today’s shelf price` : ''}. Columns as in the report. Click a row for the article; Esc leaves full screen.`)), rs.length ? btn : null),
+      bar, msg, tbl);
+    crBox.append(sec); });
   return el('div', { style: 'display:grid;gap:18px' },
     el('div', { class: 'kpis' }, kpi('Articles', fmt.n(rows.length), `${fmt.n(rows.filter((s) => s.shelf).length)} on the shelf`), kpi('Revenue, 52 weeks', fmt.usd(rev), 'with IVA, as recorded'),
       kpi('Margin after IVA', rev ? fmt.pct(gp / rev * 100, 1, false) : '–', 'at today’s price and cost, sales-weighted'), kpi('Sold below cost', fmt.n(below), 'articles in this selection', below ? 'down' : '')),
-    card('Articles today', 'Click an article to see its price history', table));
+    crBox);
 }
 function todayArticle(s) {
   const wrap = el('div', { style: 'display:grid;gap:18px' });
@@ -357,6 +491,7 @@ function todayArticle(s) {
     el('div', { class: 'kpis' }, kpi('Shelf price today', fmt.kz(s.price), `${fmt.n(s.stores)} stores priced`), kpi('Margin after IVA', fmt.pct(s.m_now, 1, false), 'sales minus IVA minus cost', s.m_now < 0 ? 'down' : ''),
       kpi('Revenue, 52 weeks', fmt.usd(s.rev), `gross profit ${fmt.usd(s.gp_now)}`), kpi('Units, next 52 weeks', fmt.n(s.units), 'forecast at today’s price'),
       kpi('Price moved, 26 weeks', s.repriced == null ? '–' : fmt.pct(s.repriced), 'regular price, last 4 weeks vs 14-26 weeks ago'), kpi('Stock-out weeks', s.stockout == null ? '–' : fmt.pct(s.stockout, 1, false), 'of store-weeks, last 13')),
+    crCard(s),
     card('Price history', 'Regular shelf price, the average price customers paid, and the cost (with IVA), per sales pack; Jan 2024 to today', priceBox,
       el('div', { class: 'legend' }, el('span', {}, el('i', { style: 'background:var(--plum)' }), 'Regular shelf price'), el('span', {}, el('i', { style: 'background:var(--navy)' }), 'Price paid (after markdowns)'), el('span', {}, el('i', { style: 'background:var(--gold-400)' }), 'Cost with IVA'))),
     card('Units sold per week', 'Chain total, all stores', unitBox),
@@ -423,6 +558,7 @@ function elasArticle(s) {
     el('button', { class: 'btn primary', onclick: () => { SIM.code = s.code; SIM.d = Math.round(s.chg); go('simulator'); } }, 'Try a price →'));
   wrap.append(el('section', { class: 'card' }, el('div', { class: 'card-head' }, articleHead(s, pill(bandOf(s.e), BAND_TONE[bandOf(s.e)]), pill(s.conf + ' confidence', s.conf === 'High' ? 'ok' : s.conf === 'Low' ? 'warn' : '')), back)));
   if (s.e == null || !simulate(s, 0.05)) { wrap.append(el('div', { class: 'banner warn' }, 'This article has no measured price elasticity (too little sales history or price variation), so the plan holds its price.')); return wrap; }
+  if (s.e_plan != null && M.selection && Math.abs(s.e_plan - s.e) > 0.005) wrap.append(el('div', { class: 'banner info' }, `Price elasticity ${s.e.toFixed(2)}, re-estimated with ${M.selection.elasticity_date}. The current price plan was built with ${s.e_plan.toFixed(2)}.`));
   const up = simulate(s, 0.05), dn = simulate(s, -0.05);
   const caut = (d) => (Math.pow(1 + d, Math.min((d > 0 ? s.e_rise : s.e_cut) * Math.min(2, Math.max(1, (s.e_caut / s.e) || 1.5)), -0.1)) - 1) * 100;
   const opt = (d) => (Math.pow(1 + d, (d > 0 ? s.e_rise : s.e_cut) * 0.67) - 1) * 100;
@@ -599,7 +735,7 @@ V.promos = () => {
   return [head('Step 5', 'Promotions', 'Try a promotion: pick articles, a discount and the weeks, and see units and profit before it runs.'), out];
 };
 
-const PL = { q: '', wave: '', group: '', sub: '', sd: '', code: '', conf: '', dir: 'changed', plan: 'official' };
+const PL = { q: '', wave: '', role: '', group: '', sub: '', sd: '', code: '', conf: '', dir: 'changed', plan: 'official' };
 /* the plan shown: official (pipeline) or the user's own (Forecast & target page), as per-article rows */
 function planRows() {
   if (PL.plan !== 'custom' || !FC.result) return SKUS;
@@ -612,7 +748,7 @@ V.prices = () => {
   const all = planRows();
   const count = el('span', { class: 'count' });
   const filt = () => all.filter((s) => (!PL.q || s.name.toLowerCase().includes(PL.q) || s.code.includes(PL.q)) && inSel(s, PL) && (!PL.wave || s.wave === PL.wave)
-    && (!PL.conf || s.conf === PL.conf) && (PL.dir === 'all' || (PL.dir === 'changed' && s.chg !== 0) || (PL.dir === 'held' && s.chg === 0 && s.shelf) || (PL.dir === 'flags' && s.flags > 0 && s.chg !== 0) || (PL.dir === 'off' && !s.shelf)));
+    && (!PL.conf || s.conf === PL.conf) && (!PL.role || s.role === PL.role) && (PL.dir === 'all' || (PL.dir === 'changed' && s.chg !== 0) || (PL.dir === 'held' && s.chg === 0 && s.shelf) || (PL.dir === 'flags' && s.flags > 0 && s.chg !== 0) || (PL.dir === 'off' && !s.shelf)));
   const cols = [
     { h: 'Article', key: 'name', f: artCell },
     { h: 'Today', key: 'price', num: 1, f: (r) => fmt.kz(r.price) }, { h: 'Recommended', key: 'new_price', num: 1, f: (r) => r.chg ? el('b', {}, fmt.kz(r.new_price)) : fmt.kz(r.price) },
@@ -627,7 +763,7 @@ V.prices = () => {
   const sel = (key, label, opts) => el('select', { class: 'sel', 'aria-label': label, onchange: (e) => { PL[key] = e.target.value; refresh(); } }, el('option', { value: '' }, label), opts.map((o) => el('option', { value: o, selected: PL[key] === o || null }, o)));
   const exportBtn = el('button', { class: 'btn', onclick: () => csvDownload(PL.plan === 'custom' ? 'fresmart_recommended_prices_your_plan.csv' : 'fresmart_recommended_prices.csv', [['Code', 'code'], ['Article', 'name'], ['MainGroup', 'group'], ['SubGroup', 'sub'],
     ['ShortDesc', 'sd'], ['Shelf price today Kz', 'price'], ['Recommended price Kz', (r) => (r.chg ? r.new_price : r.price)], ['Change %', (r) => r.chg.toFixed(2)], ['Units change %', 'units_chg'], ['Margin now %', 'm_now'], ['Margin new %', 'm_new'],
-    ['GP gain 52w USD', 'gain'], ['GP gain cautious USD', 'gain_c'], ['Confidence', 'conf'], ['Wave', 'wave'], ['Reason', 'reason']], filt()) }, '↓ Export CSV');
+    ['GP gain 52w USD', 'gain'], ['GP gain cautious USD', 'gain_c'], ['Confidence', 'conf'], ['Wave', 'wave'], ['Role', 'role'], ['Import', 'imp'], ['Price date', 'price_date'], ['Reason', 'reason']], filt()) }, '↓ Export CSV');
   const planSeg = el('div', { class: 'seg' }, el('button', { 'aria-pressed': String(PL.plan === 'official'), onclick: () => { PL.plan = 'official'; render(); } }, 'Official plan'),
     el('button', { 'aria-pressed': String(PL.plan === 'custom'), disabled: FC.result ? null : true, title: FC.result ? null : 'Build a plan on the Forecast & target page first', onclick: () => { PL.plan = 'custom'; render(); } }, 'Your plan'));
   const hier = el('div', {});
@@ -640,7 +776,8 @@ V.prices = () => {
     PL.plan === 'custom' ? el('div', { class: 'banner info' }, `Showing your plan from the Forecast & target page: ${fmt.n(FC.result.rises)} rises, gain ${fmt.usd(FC.result.gain)} a year. It is built from each article’s own sales, without brand switching or price endings.`) : null,
     el('section', { class: 'card' }, hier, dirChips,
       el('div', { class: 'toolbar' }, el('input', { class: 'inp grow', type: 'search', placeholder: 'Search name or code', value: PL.q, oninput: (e) => { PL.q = e.target.value.trim().toLowerCase(); refresh(); } }),
-        sel('wave', 'All waves', PL.plan === 'custom' ? ['Your plan', 'Hold'] : ['Wave 1', 'Review then Wave 1', 'Test', 'Hold']), sel('conf', 'Any confidence', ['High', 'Medium', 'Low']), count),
+        sel('wave', 'All waves', PL.plan === 'custom' ? ['Your plan', 'Hold'] : ['Wave 1', 'Review then Wave 1', 'Test', 'Hold'].concat(M.selection ? ['Re-price'] : [])),
+        M.selection ? sel('role', 'All roles', ['KVI', 'Fast mover', 'Medium mover']) : null, sel('conf', 'Any confidence', ['High', 'Medium', 'Low']), count),
       table)];
 };
 
@@ -883,6 +1020,10 @@ function render() {
   $('#crumb').textContent = TITLES[id];
   const c = $('#content'); const kids = V[id]().filter(Boolean);
   if (FLOW.includes(id)) { kids.unshift(flowBar(id)); if (NOTICE) kids.splice(1, 0, el('div', { class: 'banner warn' }, NOTICE)); kids.push(flowFoot(id)); }
+  if (M.selection) { const S = M.selection; kids.splice(FLOW.includes(id) ? 1 : 0, 0, el('div', { class: 'banner info sel-banner' },
+    el('b', {}, `${S.label}: ${fmt.n(S.skus)} articles`), ` (${Object.entries(S.roles).map(([k, v]) => `${v} ${k}${v > 1 && k !== 'KVI' ? 's' : k === 'KVI' ? 's' : ''}`).join(', ')}). Shelf prices from Azure, ${S.price_date}. `,
+    S.reprice ? `${fmt.n(S.reprice)} articles changed price after the plan was built (${S.plan_price_date}) and are marked Re-price until the optimiser is re-run. ` : `Plan re-optimised on these prices with price elasticity from ${S.elasticity_date || 'sales to 2 Nov 2026'}. `,
+    'Scenarios, limits and the store test are whole-chain.')); }
   NOTICE = ''; c.replaceChildren(...kids); window.scrollTo(0, 0); $('.side').classList.remove('open');
 }
 let rT; addEventListener('resize', () => { clearTimeout(rT); rT = setTimeout(render, 180); });
@@ -945,6 +1086,7 @@ boot().then(() => Promise.all(['meta', 'skus', 'weekly', 'flags'].map((n) => get
     SKUS.forEach((s) => { s.code = String(s.code); s.chg = s.chg || 0; });
     BY_CODE = new Map(SKUS.map((s) => [s.code, s]));
     $('#asof').textContent = M.as_of;
+    if (M.selection) $('.brand-sub').textContent = M.selection.label;
     const fail = M.checks.filter((c) => c.Result === 'FAIL').length;
     $('#side-status').className = 'status' + (fail || M.plan.fails ? ' bad' : '');
     $('#side-status').lastChild.textContent = fail ? `${fail} checks failing` : M.plan.fails ? `${M.plan.fails} rule failures` : 'Plan checked · ready for review';
