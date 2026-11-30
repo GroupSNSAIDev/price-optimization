@@ -421,7 +421,7 @@ function crCard(s) {
   loadCR().then((cr) => {
     if (!cr) { box.append(el('p', { class: 'note' }, 'No import cost report loaded (run scripts/import_cost_report.py).')); return; }
     const r = cr.by.get(s.code);
-    if (!r) { box.append(card('Import cost report', `${cr.source}, ${cr.file_date}`, el('p', { class: 'note' }, 'This article is not in the import cost report.'))); return; }
+    if (!r) { box.append(el('div', { style: 'display:grid;gap:18px' }, card('Import cost report', `${cr.source}, ${cr.file_date}`, el('p', { class: 'note' }, 'This article is not in the import cost report.')), compCard(s, { 'ZCDC\nS.P': s.price }))); return; }
     const block = (title, sub, keys, tone) => card(title, sub, el('div', { class: 'kpis' }, keys.map(([k, label, note]) => kpi(label, crVal(k, r[k]), note || crName(k).replace('\n', ' '), tone && tone(k, r[k])))));
     const stockTone = (k, v) => /REMARK/.test(k) && /NO STOCK/.test(v || '') ? 'down' : '';
     box.append(el('div', { style: 'display:grid;gap:18px' },
@@ -440,7 +440,12 @@ function todaySelection() {
   const rev = d3.sum(rows, (s) => s.rev), gp = d3.sum(rows, (s) => s.rev * (s.m_now || 0) / 100);
   const below = rows.filter((s) => s.m_now != null && s.m_now < 0).length;
   const crBox = el('div', { style: 'min-width:0' });
-  loadCR().then((cr) => { if (!cr) return; const rs = rows.filter((s) => cr.by.has(s.code)).sort((a, b) => b.rev - a.rev).map((s) => cr.by.get(s.code));
+  loadCR().then((cr) => { if (!cr) return;
+    // articles outside the import cost report (local KVIs) join the table when the competitor file prices them; only our shelf price is known
+    const benchOnly = (s) => !cr.by.has(s.code) && COMP && COMP.rows.some((c) => c.code === s.code);
+    const nIn = rows.filter((s) => cr.by.has(s.code)).length, nOut = rows.filter(benchOnly).length;
+    const rs = rows.filter((s) => cr.by.has(s.code) || benchOnly(s)).sort((a, b) => b.rev - a.rev)
+      .map((s) => cr.by.get(s.code) || { 'Article Code': s.code, 'Description (EN)': s.name, 'Short Discription': 'not in the import cost report', 'ZCDC\nS.P': s.price });
     const sec = el('section', { class: 'card xr-card' });
     const full = (on) => { sec.classList.toggle('xr-full', on); document.body.classList.toggle('xr-lock', on); btn.textContent = on ? '✕ Exit full screen' : '⛶ Full screen'; };
     const btn = el('button', { class: 'btn', onclick: () => full(!sec.classList.contains('xr-full')) }, '⛶ Full screen');
@@ -469,7 +474,7 @@ function todaySelection() {
     }
     draw();
     sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Import cost report'),
-      el('p', { class: 'sub' }, `${fmt.n(rs.length)} of ${fmt.n(rows.length)} articles in ${cr.source}, saved ${cr.file_date}. Columns as in the report. Click a row for the article; Esc leaves full screen.`)), rs.length ? btn : null),
+      el('p', { class: 'sub' }, `${fmt.n(nIn)} of ${fmt.n(rows.length)} articles in ${cr.source}, saved ${cr.file_date}${nOut ? `; ${fmt.n(nOut)} more (local KVIs) with competitor prices only, ZCDC S.P = today’s shelf price` : ''}. Columns as in the report. Click a row for the article; Esc leaves full screen.`)), rs.length ? btn : null),
       bar, msg, tbl);
     crBox.append(sec); });
   return el('div', { style: 'display:grid;gap:18px' },

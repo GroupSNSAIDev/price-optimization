@@ -238,7 +238,7 @@ def selection_meta(m):
     fl = flags()
     rev = pl.Revenue_USD.fillna(0)
     basket = float((rev * chg).sum() / rev.sum())
-    m["as_of"] = "22 Nov 2026, shelf prices 26 Nov 2026"
+    m["as_of"] = "22 Nov 2026, shelf prices 26-28 Nov 2026"
     m["plan"].update({"gain": float(pl["GP_gain_52w_$"].sum()), "gain_before_rounding": float(pl["GP_gain_52w_$"].sum()),
                       "cautious": float(pl["GP_gain_52w_cautious_$"].sum()), "optimistic": float((t.GP_O - t.GP_now) / FX),
                       "gp_now": float(t.GP_now / FX), "units_pct": float((t.Units_L / t.Units_now - 1) * 100), "rev_pct": float((t.Rev_L / t.Rev_now - 1) * 100),
@@ -256,8 +256,8 @@ def selection_meta(m):
     m["by_group"] = rec(bg.sort_values("GP_gain_52w", ascending=False))
     codes = set(pl.Code)
     m["stock_skus"] = [r for r in m["stock_skus"] if str(r.get("Code")) in codes]
-    m["selection"] = {"label": "Imported KVIs, Fast and Medium movers", "skus": int(len(pl)), "roles": {k: int(v) for k, v in pl.groupby("Role").size().items()},
-                      "reprice": int((pl.Wave == "Re-price").sum()), "price_date": "26 Nov 2026", "plan_price_date": "26 Nov 2026",
+    m["selection"] = {"label": "KVIs (imported + benchmark local), imported Fast and Medium movers", "skus": int(len(pl)), "roles": {k: int(v) for k, v in pl.groupby("Role").size().items()},
+                      "reprice": int((pl.Wave == "Re-price").sum()), "price_date": "26-28 Nov 2026", "plan_price_date": "26 Nov 2026",
                       "elasticity_date": "sales to 22 Nov 2026"}
 
 
