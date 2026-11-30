@@ -336,7 +336,7 @@ V.today = () => {
 };
 /* import cost report (scripts/import_cost_report.py): ZCDC = Fresmart, VNCS = Sakidila wholesale; columns keep the report's own names */
 let CR;
-function loadCR() { return CR !== undefined ? Promise.resolve(CR) : getJSON('data/cost_report.json').then((j) => { j.by = new Map(j.rows.map((r) => [String(r[0]), Object.fromEntries(j.columns.map((c, i) => [c, r[i]]))])); CR = j; return j; }).catch(() => { CR = null; return null; }); }
+function loadCR() { return CR !== undefined ? Promise.resolve(CR) : getJSON('data/competitors.json').then((c) => { COMP0 = c; if (!COMP) COMP = c; }, () => null).then(() => getJSON('data/cost_report.json')).then((j) => { j.by = new Map(j.rows.map((r) => [String(r[0]), Object.fromEntries(j.columns.map((c, i) => [c, r[i]]))])); CR = j; return j; }).catch(() => { CR = null; return null; }); }
 const crName = (c) => c.replace(/\s*\n\s*/g, '\n').trim();
 function crVal(c, v) {
   if (v == null || v === '') return '–';
@@ -347,7 +347,7 @@ function crVal(c, v) {
 /* which blocks the cost report shows: Fresmart always; Sakidila (with the comparison) and competitors on request */
 const CRV = store.get('crview', { sak: false, comp: false, pick: [] });
 /* competitor prices uploaded by the user (CSV or Excel), kept in this browser: { file, at, rows: [{ code, comp, price, date }] } */
-let COMP = store.get('comp', null);
+let COMP0 = null, COMP = store.get('comp', null);   // COMP0: the weekly benchmark built into the studio (scripts/import_competitors.py)
 const compNames = () => COMP ? [...new Set(COMP.rows.map((r) => r.comp))].sort() : [];
 function compLatest(code, name) {   // the newest price of one competitor for one article
   const rs = COMP ? COMP.rows.filter((r) => r.code === code && r.comp === name) : [];
@@ -412,9 +412,9 @@ function readTable(file) {   // CSV in the browser; Excel through SheetJS (loade
 function compCard(s, r) {
   if (!CRV.comp || !COMP) return null;
   const z = r['ZCDC\nS.P'], cs = compNames().map((n) => [n, compLatest(s.code, n)]).filter(([, c]) => c);
-  if (!cs.length) return card('Competitor prices', `${COMP.file}, loaded ${COMP.at}`, el('p', { class: 'note' }, 'No competitor price for this article in the uploaded file.'));
-  return card('Competitor prices', `${COMP.file}, loaded ${COMP.at}`, el('div', { class: 'kpis' }, cs.map(([n, c]) =>
-    kpi(n, fmt.kz(c.price), `${z ? fmt.pct((c.price / z - 1) * 100, 1) + ' vs ZCDC S.P' : ''}${c.date ? ' · ' + c.date : ''}`, z && c.price < z ? 'down' : ''))));
+  if (!cs.length) return card('Competitor prices', COMP.builtin ? `${COMP.file}, benchmark of ${COMP.at}` : `${COMP.file}, loaded ${COMP.at}`, el('p', { class: 'note' }, 'No competitor price for this article in the competitor file.'));
+  return card('Competitor prices', COMP.builtin ? `${COMP.file}, benchmark of ${COMP.at}` : `${COMP.file}, loaded ${COMP.at}`, el('div', { class: 'kpis' }, cs.map(([n, c]) =>
+    kpi(n, fmt.kz(c.price), `${z ? fmt.pct((c.price / z - 1) * 100, 1) + ' vs ZCDC S.P' : ''}${c.date ? ' · ' + c.date : ''}${c.note ? ' · ' + c.note : ''}`, z && c.price < z ? 'down' : ''))));
 }
 function crCard(s) {
   const box = el('div', {});
@@ -462,9 +462,9 @@ function todaySelection() {
         CRV.pick = on.length === names.length ? [] : on; save(); } }, n);
       bar.replaceChildren(...[el('div', { class: 'chips' }, el('button', { class: 'chip', 'aria-pressed': 'true', disabled: true }, 'Fresmart (ZCDC)'), toggle('sak', '+ Sakidila (VNCS)'), toggle('comp', '+ Competitors')),
         CRV.comp ? el('div', { class: 'xr-comp' }, el('button', { class: 'btn primary', onclick: () => file.click() }, '⬆ Upload competitor prices'), el('button', { class: 'btn', onclick: tmpl }, '↓ Template'),
-          COMP ? el('span', { class: 'note' }, `${COMP.file}, loaded ${COMP.at}`) : el('span', { class: 'note' }, 'No competitor prices yet: download the template, fill it in, and upload it (CSV or Excel).'),
+          COMP ? el('span', { class: 'note' }, COMP.builtin ? `${COMP.file}: benchmark of ${COMP.at}, ${COMP.stores.length} stores` : `${COMP.file}, loaded ${COMP.at}`) : el('span', { class: 'note' }, 'No competitor prices yet: download the template, fill it in, and upload it (CSV or Excel).'),
           names.length ? el('div', { class: 'chips' }, names.map(pickBtn)) : null,
-          COMP ? el('button', { class: 'linkbtn', onclick: () => { if (confirm('Remove the uploaded competitor prices from this browser?')) { COMP = null; store.set('comp', null); CRV.pick = []; msg.replaceChildren(); save(); } } }, 'Remove competitor data') : null) : null, file].filter(Boolean));
+          COMP && !COMP.builtin ? el('button', { class: 'linkbtn', onclick: () => { if (confirm('Remove the uploaded competitor prices from this browser?')) { COMP = COMP0; store.set('comp', null); CRV.pick = []; msg.replaceChildren(); save(); } } }, COMP0 ? `Remove upload (back to ${COMP0.file})` : 'Remove competitor data') : null) : null, file].filter(Boolean));
       tbl.replaceChildren(rs.length ? crTable(rs) : el('p', { class: 'note' }, 'None of these articles is in the report.'));
     }
     draw();
