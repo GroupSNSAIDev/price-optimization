@@ -336,7 +336,7 @@ V.today = () => {
 };
 /* import cost report (scripts/import_cost_report.py): ZCDC = Fresmart, VNCS = Sakidila wholesale; columns keep the report's own names */
 let CR;
-function loadCR() { return CR !== undefined ? Promise.resolve(CR) : getJSON('data/competitors.json').then((c) => { COMP0 = c; if (!COMP) COMP = c; }, () => null).then(() => getJSON('data/cost_report.json')).then((j) => { j.by = new Map(j.rows.map((r) => [String(r[0]), Object.fromEntries(j.columns.map((c, i) => [c, r[i]]))])); CR = j; return j; }).catch(() => { CR = null; return null; }); }
+function loadCR() { return CR !== undefined ? Promise.resolve(CR) : getJSON('data/cost_report.json').then((j) => { j.by = new Map(j.rows.map((r) => [String(r[0]), Object.fromEntries(j.columns.map((c, i) => [c, r[i]]))])); CR = j; return j; }).catch(() => { CR = null; return null; }); }
 const crName = (c) => c.replace(/\s*\n\s*/g, '\n').trim();
 function crVal(c, v) {
   if (v == null || v === '') return '–';
@@ -347,7 +347,7 @@ function crVal(c, v) {
 /* which blocks the cost report shows: Fresmart always; Sakidila (with the comparison) and competitors on request */
 const CRV = store.get('crview', { sak: false, comp: false, pick: [] });
 /* competitor prices uploaded by the user (CSV or Excel), kept in this browser: { file, at, rows: [{ code, comp, price, date }] } */
-let COMP0 = null, COMP = store.get('comp', null);   // COMP0: the weekly benchmark built into the studio (scripts/import_competitors.py)
+let COMP = store.get('comp', null);   // competitor prices come only from an upload on the Competitor prices page (kept in this browser)
 const compNames = () => !COMP ? [] : COMP.stores && COMP.stores.length ? COMP.stores.filter((n) => COMP.rows.some((r) => r.comp === n)) : [...new Set(COMP.rows.map((r) => r.comp))].sort();
 function compLatest(code, name) {   // the newest price of one competitor for one article
   const rs = COMP ? COMP.rows.filter((r) => r.code === code && r.comp === name) : [];
@@ -550,7 +550,7 @@ function compSelection() {
       readBench(f).then((c) => { COMP = c; store.set('comp', COMP); CRV.pick = []; store.set('crview', CRV);
         const hit = new Set(c.rows.map((r) => r.code).filter((x) => BY_CODE.has(x)));
         msg.replaceChildren(el('div', { class: 'banner ok' }, `${f.name}: benchmark of ${c.at}, ${fmt.n(compNames().length)} competitors, ${fmt.n(c.rows.length)} prices, ${fmt.n(hit.size)} of our articles matched. Kept in this browser.`)); draw(); })
-        .catch((x) => msg.replaceChildren(el('div', { class: 'banner warn' }, `Could not read ${f.name}: ${x.message}. Upload the weekly benchmark Excel in the same format as ${COMP0 ? COMP0.file : 'the current file'} (sheet “Price Benchmark”).`))); } });
+        .catch((x) => msg.replaceChildren(el('div', { class: 'banner warn' }, `Could not read ${f.name}: ${x.message}. Upload the weekly benchmark Excel in the same format as the KVI benchmark (sheet “Price Benchmark”).`))); } });
     function draw() {
       const names = compNames(), shown = CRV.pick.length ? names.filter((n) => CRV.pick.includes(n)) : names;
       const sel = SKUS.filter((s) => inSel(s) && (!SEL.code || s.code === SEL.code));
@@ -563,13 +563,15 @@ function compSelection() {
       kp.replaceChildren(kpi('Articles priced', fmt.n(rows.length), `of ${fmt.n(sel.length)} selected articles`), kpi('Competitors', fmt.n(shown.length), `of ${fmt.n(names.length)} in the file`),
         kpi('We are higher', fmt.n(above), 'than the lowest competitor', above ? 'down' : ''), kpi('We are lower', fmt.n(belowN), 'than the lowest competitor', belowN ? 'up' : ''));
       bar.replaceChildren(...[el('div', { class: 'xr-top' }, el('div', { class: 'xr-comp' },
-          el('button', { class: 'btn primary', onclick: () => file.click() }, '⬆ Upload latest competitor file'),
-          COMP ? el('span', { class: 'note' }, `${COMP.builtin ? 'Current file' : 'Uploaded'}: ${COMP.file}, benchmark of ${COMP.at}`) : el('span', { class: 'note' }, 'No competitor file yet.'),
-          COMP && !COMP.builtin ? el('button', { class: 'linkbtn', onclick: () => { if (confirm('Remove the uploaded file from this browser?')) { COMP = COMP0; store.set('comp', null); CRV.pick = []; msg.replaceChildren(); draw(); } } }, COMP0 ? `Remove upload (back to ${COMP0.file})` : 'Remove upload') : null),
+          el('button', { class: 'btn primary', onclick: () => file.click() }, '⬆ Upload competitor file'),
+          COMP ? el('span', { class: 'note' }, `Uploaded: ${COMP.file}, benchmark of ${COMP.at}`) : el('span', { class: 'note' }, 'No file yet: upload the weekly competitor benchmark Excel (sheet “Price Benchmark”).'),
+          COMP ? el('button', { class: 'linkbtn', onclick: () => { if (confirm('Remove the uploaded file from this browser?')) { COMP = null; store.set('comp', null); CRV.pick = []; msg.replaceChildren(); draw(); } } }, 'Remove upload') : null),
         rows.length ? view.btns : null),
         names.length ? el('div', { class: 'chips' }, names.map(pickBtn)) : null, file].filter(Boolean));
       sub.textContent = `Prices with IVA, Kz. Diff = Fresmart shelf price (Azure, today) minus the lowest competitor: red + we are higher, green − we are lower. A competitor price in red is below ours. Click a store to hide it; click a row for the article.`;
-      tbl.replaceChildren(rows.length ? compTable(rows, shown) : el('p', { class: 'note' }, 'No competitor price for these articles.'));
+      tbl.replaceChildren(!COMP ? el('div', { class: 'xr-empty' }, el('p', {}, 'No competitor prices yet.'), el('p', { class: 'note' }, 'Upload the weekly competitor benchmark Excel (same format as the KVI benchmark, sheet “Price Benchmark”). The table appears here once it is read.'),
+        el('button', { class: 'btn primary', onclick: () => file.click() }, '⬆ Upload competitor file'))
+        : rows.length ? compTable(rows, shown) : el('p', { class: 'note' }, 'No competitor price for these articles in the uploaded file.'));
       xrTopScroll(tbl);
     }
     draw();
@@ -588,7 +590,7 @@ V.competitors = () => {
     box.replaceChildren(compSelection());
   }
   draw();
-  return [head('Step 3', 'Competitor prices', 'What each competitor charges for our articles against today’s Fresmart shelf price. Upload the latest weekly benchmark (same Excel format) to refresh it.'), filter, box];
+  return [head('Step 3', 'Competitor prices', 'What each competitor charges for our articles against today’s Fresmart shelf price. Upload the weekly competitor benchmark (Excel) to see the table.'), filter, box];
 };
 function todayArticle(s) {
   const wrap = el('div', { style: 'display:grid;gap:18px' });
