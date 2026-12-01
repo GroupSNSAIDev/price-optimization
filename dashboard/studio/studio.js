@@ -61,7 +61,7 @@ const svgIcon = (name) => { const s = document.createElementNS('http://www.w3.or
 let M, SKUS, BY_CODE, WEEKLY, FLAGS, WSKU = null;
 const PAGES = [
   ['Pricing', [['overview', 'Overview', 'overview'], ['today', 'Today’s price', 'coin'], ['competitors', 'Competitor prices', 'tag'], ['elasticity', 'Price elasticity', 'curve'], ['forecast', 'Forecast & target', 'upload'],
-    ['prices', 'Recommended price', 'tag'], ['simulator', 'Simulator', 'sliders'], ['scenarios', 'Scenarios', 'layers']]],
+    ['prices', 'Recommended price', 'tag'], ['simulator', 'Simulator', 'sliders'], ['final', 'Final price', 'layers']]],
   ['Go-live', [['rollout', 'Rollout & test', 'flag'], ['monitoring', 'Monitoring', 'activity']]],
   ['Control', [['rules', 'Business rules', 'shield'], ['stockouts', 'Stock-outs', 'box'], ['health', 'Model health', 'flask']]],
   ['Reference', [['portfolio', 'Portfolio', 'grid'], ['method', 'Method', 'book']]],
@@ -1052,7 +1052,9 @@ function groupSim() {
       el('div', { class: 'toolbar' }, el('button', { class: 'btn', onclick: () => { GS.d = 0; GS.over = {}; gsSave(); draw(); } }, 'Today'),
         el('button', { class: 'btn primary', onclick: () => { GS.over = Object.fromEntries(arts.map((x) => [x.code, Math.round(x.chg || 0)])); gsSave(); draw(); } }, 'Use the recommended price of each article'),
         el('button', { class: 'btn', onclick: () => { GS.d = best[0]; GS.over = {}; gsSave(); draw(); } }, `Best single change: ${fmt.pct(best[0], 0)} (${fmt.usdSigned(best[1])})`),
-        Object.keys(GS.over).length ? el('button', { class: 'linkbtn', onclick: () => { GS.over = {}; gsSave(); draw(); } }, 'Clear article changes') : null),
+        Object.keys(GS.over).length ? el('button', { class: 'linkbtn', onclick: () => { GS.over = {}; gsSave(); draw(); } }, 'Clear article changes') : null,
+        el('button', { class: 'btn primary', onclick: () => { arts.forEach((x) => { FINAL[x.code] = dOf(x); }); finalSave(); flowChanged('final'); draw(); } }, `Set these ${fmt.n(arts.length)} as final prices`),
+        arts.some((x) => FINAL[x.code] != null) ? el('button', { class: 'linkbtn', onclick: () => { arts.forEach((x) => delete FINAL[x.code]); finalSave(); flowChanged('final'); draw(); } }, `${fmt.n(arts.filter((x) => FINAL[x.code] != null).length)} set as final · back to recommended`) : null),
       el('div', { class: 'kpis' }, kpi('Your prices: gain', fmt.usdSigned(tot('gain')), `cautious ${fmt.usdSigned(tot('gainS'))}`, tot('gain') >= 0 ? 'up' : 'down'),
         kpi('Your prices: units', u0 ? fmt.pct((tot('u1') / u0 - 1) * 100) : '–', `basket ${fmt.pct(basket('you'), 1)}`),
         kpi('Recommended: gain', fmt.usdSigned(tot('rgain')), `${fmt.n(rows.filter((r) => r.x.chg).length)} of ${fmt.n(rows.length)} articles change`, 'up'),
@@ -1111,7 +1113,9 @@ V.simulator = () => {
       el('div', {}, pathEl(s, s.code), el('h2', { style: 'font-family:var(--f-display);font-weight:500;font-size:21px;margin:4px 0 6px;color:var(--ink)' }, s.name),
         el('div', { class: 'chips' }, chgPill(s.chg), pill(s.conf + ' confidence', s.conf === 'High' ? 'ok' : s.conf === 'Low' ? 'warn' : ''), s.kvi ? pill('Everyday KVI', 'plum') : null)),
       el('div', {}, el('div', { class: 'note' }, `Price change · period ${perTxt}${PW ? (PER.locked ? ' (locked on Recommended price)' : ' (not locked yet: lock it on Recommended price)') : ''}`), el('div', { class: 'sim-big' }, SIM.d ? fmt.pct(SIM.d, 0) : 'Current price'), slider, sliderScale(),
-        el('div', { class: 'toolbar', style: 'margin-top:6px' }, el('button', { class: 'btn', onclick: () => { SIM.d = 0; draw(); } }, 'Today'), s.chg ? el('button', { class: 'btn primary', onclick: () => { SIM.d = Math.round(s.chg); draw(); } }, `Plan ${fmt.pct(s.chg, 1)}`) : null)),
+        el('div', { class: 'toolbar', style: 'margin-top:6px' }, el('button', { class: 'btn', onclick: () => { SIM.d = 0; draw(); } }, 'Today'), s.chg ? el('button', { class: 'btn primary', onclick: () => { SIM.d = Math.round(s.chg); draw(); } }, `Plan ${fmt.pct(s.chg, 1)}`) : null,
+          el('button', { class: 'btn primary', onclick: () => { FINAL[s.code] = SIM.d; finalSave(); flowChanged('final'); draw(); } }, FINAL[s.code] === SIM.d ? '✓ Set as final price' : 'Set as final price'),
+          FINAL[s.code] != null ? el('button', { class: 'linkbtn', onclick: () => { delete FINAL[s.code]; finalSave(); flowChanged('final'); draw(); } }, `Final: ${FINAL[s.code] ? fmt.pct(FINAL[s.code], 0) : 'current price'} · back to recommended`) : null)),
       el('dl', { class: 'kv' }, el('dt', {}, 'Shelf price'), el('dd', {}, p.shelf ? fmt.kz(p.shelf) : '–'), el('dt', {}, 'Units in period'), el('dd', {}, `${fmt.n(p.units)} (${fmt.pct(p.unitsPct)})`),
         el('dt', {}, 'Margin after IVA'), el('dd', {}, fmt.pct(p.margin, 1, false)), el('dt', {}, 'Gross profit in period'), el('dd', {}, fmt.usd(p.gp)),
         el('dt', {}, 'Gain, likely'), el('dd', { class: p.gain >= 0 ? 'up' : 'down' }, el('b', {}, fmt.usdSigned(p.gain))), el('dt', {}, 'Gain, cautious'), el('dd', {}, fmt.usdSigned(p.gainS)), el('dt', {}, 'Gain, optimistic'), el('dd', {}, fmt.usdSigned(p.gainO))),
@@ -1124,23 +1128,62 @@ V.simulator = () => {
   return [head('Try a price', 'Price simulator', 'Move the price of any article on the shelf and see units, margin and gross profit over the period locked on Recommended price.', simMode()), out];
 };
 
-V.scenarios = () => {
-  const L = M.limits; const lim = el('div', { class: 'chart' });
-  const lab = (s) => s.replace(/ \(penalty [0-9.]+\)/, '').replace(' (rise <= 10%, Low confidence <= 10%)', '').replace('Before the step-3 limits', 'No new limits').replace('<=', '≤');
-  later(() => colChart(lim, L.map((r) => ({ label: lab(r.Step).replace(/^\+ /, ''), a: r['GP_gain_likely_$'], b: r['GP_gain_cautious_$'] })), { h: 290 }));
-  const fr = el('div', { class: 'chart' });
-  later(() => colChart(fr, M.frontier.map((r) => ({ label: `Units ≤ −${r['Unit_loss_cap_%']}%`, a: r['GP_gain_likely_$'], b: r['GP_gain_cautious_$'] })), { h: 250 }));
-  const sc = M.scenarios;
-  return [head('Plan options', 'Scenarios', 'How the gain changes with the limits on price rises, the unit loss we accept, costs and the everyday-article rule.'),
-    card('What each limit on price rises costs', 'Each limit added in turn, before shelf-price rounding; dark = likely, light = cautious', lim,
-      el('p', { class: 'note' }, 'The limits are proposals for the charter: rises at most 8%, low-confidence articles at most 5%, at most 60% of a sub-group raised, basket rise at most 1.8%.')),
-    el('div', { class: 'grid-2' }, card('Profit against units given up', 'The most any article may lose in units', fr),
-      card('Cost and rule scenarios', 'Same prices, different conditions', dataTable({ rows: sc, cols: [{ h: 'Scenario', f: (r) => r.Scenario }, { h: 'Gain', num: 1, f: (r) => el('b', {}, fmt.usd(r['GP_gain_likely_$'])) },
-        { h: 'Rises', num: 1, f: (r) => r.Raise == null ? '–' : fmt.n(r.Raise) }, { h: 'Units', num: 1, f: (r) => r['Units_%'] == null ? '–' : fmt.pct(r['Units_%']) }], hi: (r) => r.Scenario === 'Plan, likely' }),
-        el('p', { class: 'note' }, 'Everyday KVIs (112 articles, 26% of sales) are held in the plan. Unlocking them adds gain but raises the price of what customers buy most; it is the business’s call.'))),
-    card('When to start', 'Gain in the first 13 weeks by start date', barList(M.timing.map((t) => ({ label: 'Start ' + fmt.date(t.Start), value: t['GP_gain_13w_$'], text: fmt.usd(t['GP_gain_13w_$']) }))))];
+/* final prices: the recommended price, unless a price was set in the Price simulator (store 'final': code -> % change) */
+const FINAL = store.get('final', {});
+const finalSave = () => store.set('final', FINAL);
+function finalRow(x) {
+  const f = PW ? perShare(x.code) : 1, set = FINAL[x.code] != null, d = set ? FINAL[x.code] : (x.chg || 0);
+  let pg, pgc, units;
+  if (set) { const p = simScaled(x, d / 100, f); pg = p ? p.gain : 0; pgc = p ? p.gainS : 0; units = p ? p.unitsPct : 0; }
+  else { const v = PW ? perVals(x.code) : { pg: x.gain || 0, pgc: x.gain_c || 0, pun: 0, pu1: 0 }; pg = v.pg; pgc = v.pgc; units = x.chg && v.pun ? (v.pu1 / v.pun - 1) * 100 : x.units_chg || 0; }
+  const final = d ? (set ? x.price * (1 + d / 100) : x.new_price) : x.price;
+  const m = x.p_net ? (x.p_net * (1 + d / 100) - x.cost) / (x.p_net * (1 + d / 100)) * 100 : null;
+  return { x, set, d, final, pg, pgc, units, m, rec: x.chg ? x.new_price : x.price };
+}
+const FN = { group: '', sub: '', sd: '', code: '', dir: 'changed', q: '' };
+V.final = () => {
+  if (PW === undefined) { loadPW().then(() => render()); return [head('Step 8', 'Final price', 'Loading…')]; }
+  if (PW) perFix();
+  const fd = (d) => d3.utcFormat('%d %b %Y')(utc(d));
+  const all = SKUS.filter((x) => x.shelf && x.price).map(finalRow);
+  const sec = el('section', { class: 'card xr-card pl-card' }), view = xrView(sec), count = el('span', { class: 'count' });
+  const filt = () => all.filter((r) => inSel(r.x, FN) && (!FN.q || r.x.name.toLowerCase().includes(FN.q) || r.x.code.includes(FN.q))
+    && (FN.dir === 'all' || (FN.dir === 'changed' && r.d) || (FN.dir === 'yours' && r.set) || (FN.dir === 'held' && !r.d)));
+  const cols = [
+    { h: 'Article', key: 'name', sortv: (r) => r.x.name, f: (r) => artCell(r.x) },
+    { h: 'Today', key: 'today', num: 1, sortv: (r) => r.x.price, f: (r) => fmt.kz(r.x.price) },
+    { h: 'Recommended', key: 'rec', num: 1, sortv: (r) => r.x.chg || 0, f: (r) => r.x.chg ? el('span', {}, fmt.kz(r.rec), ' ', chgPill(r.x.chg)) : el('span', { class: 'muted' }, 'hold') },
+    { h: 'Final price', key: 'final', num: 1, f: (r) => el('b', {}, fmt.kz(r.final)) },
+    { h: 'Final change', key: 'd', num: 1, f: (r) => chgPill(r.d) },
+    { h: 'Set by', key: 'set', sortv: (r) => r.set ? 1 : 0, f: (r) => r.set ? pill('You, in the simulator', 'plum') : el('span', { class: 'muted' }, 'Recommended') },
+    { h: 'Units in period', key: 'units', num: 1, f: (r) => r.d ? fmt.pct(r.units) : '–' },
+    { h: 'Margin now → final', key: 'm', num: 1, f: (r) => r.x.m_now == null || r.m == null ? '–' : r.d ? `${r.x.m_now.toFixed(1)}% → ${r.m.toFixed(1)}%` : `${r.x.m_now.toFixed(1)}%` },
+    { h: 'Gain, likely', key: 'pg', num: 1, f: (r) => Math.abs(r.pg) >= 0.5 ? el('b', { class: r.pg >= 0 ? 'up' : 'down' }, fmt.usdSigned(r.pg)) : '–' },
+    { h: 'Gain, cautious', key: 'pgc', num: 1, f: (r) => Math.abs(r.pgc) >= 0.5 ? fmt.usdSigned(r.pgc) : '–' },
+    { h: '', key: 'undo', f: (r) => r.set ? el('button', { class: 'linkbtn', onclick: (e) => { e.stopPropagation(); delete FINAL[r.x.code]; finalSave(); flowChanged('final'); render(); } }, 'Back to recommended') : '' }];
+  const table = dataTable({ cols, rows: filt(), sort: { k: 'pg', dir: -1 }, onRow: (r) => openSku(r.x.code), pageSize: 100 });
+  const refresh = () => { const rs = filt(); table.update(rs); count.textContent = `${fmt.n(rs.length)} articles · gain ${fmt.usdSigned(d3.sum(rs, (r) => r.pg))} in the period`; };
+  const chip = (val, label, n) => { const b = el('button', { class: 'chip', 'aria-pressed': String(FN.dir === val), onclick: () => { FN.dir = val; b.parentElement.querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', 'false')); b.setAttribute('aria-pressed', 'true'); refresh(); } }, label, el('span', { class: 'n' }, fmt.n(n))); return b; };
+  const hier = el('div', {}); const drawHier = () => hier.replaceChildren(hierFilter(FN, () => { drawHier(); refresh(); })); drawHier();
+  const ch = all.filter((r) => r.d), yours = all.filter((r) => r.set), rev = d3.sum(all, (r) => r.x.rev || 0);
+  const basket = rev ? d3.sum(all, (r) => (r.x.rev || 0) * r.d) / rev : 0, recG = d3.sum(all, (r) => r.set ? (PW ? perVals(r.x.code).pg : r.x.gain || 0) : r.pg);
+  const exportBtn = el('button', { class: 'btn', onclick: () => csvDownload('fresmart_final_prices.csv', [['Code', (r) => r.x.code], ['Article', (r) => r.x.name], ['MainGroup', (r) => r.x.group], ['SubGroup', (r) => r.x.sub], ['ShortDesc', (r) => r.x.sd], ['Role', (r) => r.x.role || ''],
+    ['Shelf price today Kz', (r) => r.x.price], ['Recommended price Kz', (r) => r.rec], ['Final price Kz', (r) => Math.round(r.final * 100) / 100], ['Final change %', (r) => (+r.d).toFixed(2)], ['Set by', (r) => r.set ? 'Simulator' : 'Recommended'],
+    ['Period start', () => PER.from], ['Period end', () => PER.to], ['Units change in period %', (r) => r.d ? r.units.toFixed(1) : 0], ['GP gain in period USD', (r) => Math.round(r.pg)], ['GP gain in period cautious USD', (r) => Math.round(r.pgc)]], filt()) }, '↓ CSV');
+  later(refresh);
+  view.apply();
+  sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Final prices'), el('p', { class: 'sub' }, 'The recommended price for every article, or the price you set in the Price simulator. Click a row for the article.')), view.btns),
+    hier, el('div', { class: 'chips' }, chip('changed', 'Price changes', ch.length), chip('yours', 'Set by you', yours.length), chip('held', 'Held', all.length - ch.length), chip('all', 'All', all.length)),
+    el('div', { class: 'toolbar' }, el('input', { class: 'inp grow', type: 'search', placeholder: 'Search name or code', value: FN.q, oninput: (e) => { FN.q = e.target.value.trim().toLowerCase(); refresh(); } }), count), table);
+  return [head('Step 8', 'Final price', `The prices to put on the shelf: the recommended price, with the changes you set in the Price simulator. Period ${PW ? `${fd(PER.from)} – ${fd(PER.to)}` : '52 weeks'}.`, exportBtn,
+      yours.length ? el('button', { class: 'btn', onclick: () => { if (confirm(`Put all ${yours.length} articles you set back to the recommended price?`)) { Object.keys(FINAL).forEach((k) => delete FINAL[k]); finalSave(); flowChanged('final'); render(); } } }, 'All back to recommended') : null),
+    el('div', { class: 'kpis' }, kpi('Price changes', fmt.n(ch.length), `${fmt.n(ch.filter((r) => r.d > 0).length)} up, ${fmt.n(ch.filter((r) => r.d < 0).length)} down · ${fmt.n(yours.length)} set by you`),
+      kpi('Gain, likely', fmt.usdSigned(d3.sum(all, (r) => r.pg)), `recommended only: ${fmt.usdSigned(recG)}`, d3.sum(all, (r) => r.pg) >= 0 ? 'up' : 'down'),
+      kpi('Gain, cautious', fmt.usdSigned(d3.sum(all, (r) => r.pgc)), 'customers react more strongly'),
+      kpi('Basket', fmt.pct(basket, 2), 'average price change, weighted by sales')),
+    sec,
+    el('p', { class: 'note' }, 'Prices you set in the simulator use that article’s own price sensitivity and are not rounded to a price ending; recommended prices come from the optimiser (rounded, with brand switching).')];
 };
-
 V.rollout = () => {
   const ctrl = M.store_list.filter((s) => s.Role.startsWith('Control')); const chg = M.store_list.filter((s) => !s.Role.startsWith('Control'));
   const chosen = M.store_size.find((r) => r.Chosen); const old = M.store_size.find((r) => r.Control_stores === 30);
@@ -1334,7 +1377,7 @@ function render() {
   if (M.selection) { const S = M.selection; kids.splice(FLOW.includes(id) ? 1 : 0, 0, el('div', { class: 'banner info sel-banner' },
     el('b', {}, `${S.label}: ${fmt.n(S.skus)} articles`), ` (${Object.entries(S.roles).map(([k, v]) => `${v} ${k}${v > 1 && k !== 'KVI' ? 's' : k === 'KVI' ? 's' : ''}`).join(', ')}). Shelf prices from Azure, ${S.price_date}. `,
     S.reprice ? `${fmt.n(S.reprice)} articles changed price after the plan was built (${S.plan_price_date}) and are marked Re-price until the optimiser is re-run. ` : `Plan re-optimised on these prices with price elasticity from ${S.elasticity_date || 'sales to 2 Nov 2026'}. `,
-    'Scenarios, limits and the store test are whole-chain.')); }
+    'Limits and the store test are whole-chain.')); }
   NOTICE = ''; c.replaceChildren(...kids); window.scrollTo(0, 0); $('.side').classList.remove('open');
 }
 let rT; addEventListener('resize', () => { clearTimeout(rT); rT = setTimeout(render, 180); });
