@@ -60,7 +60,7 @@ const svgIcon = (name) => { const s = document.createElementNS('http://www.w3.or
 // ---------------------------------------------------------------- state
 let M, SKUS, BY_CODE, WEEKLY, FLAGS, WSKU = null;
 const PAGES = [
-  ['Pricing', [['overview', 'Overview', 'overview'], ['today', 'Today’s price', 'coin'], ['competitors', 'Competitor prices', 'tag'], ['elasticity', 'Price elasticity', 'curve'], ['forecast', 'Forecast & target', 'upload'],
+  ['Pricing', [['today', 'Today’s price', 'coin'], ['competitors', 'Competitor prices', 'tag'], ['elasticity', 'Price elasticity', 'curve'], ['forecast', 'Forecast & target', 'upload'],
     ['prices', 'Recommended price', 'tag'], ['simulator', 'Simulator', 'sliders'], ['final', 'Final price', 'layers']]],
   ['Control', [['monitoring', 'Monitoring', 'activity'], ['stockouts', 'Stock health', 'box']]],
 ];
@@ -367,7 +367,7 @@ V.today = () => {
     box.replaceChildren(SEL.code && BY_CODE.get(SEL.code) ? todayArticle(BY_CODE.get(SEL.code)) : todaySelection());
   }
   draw();
-  return [head('Step 2', 'Today’s price', 'Where each article stands today: shelf price, cost, margin after IVA, sales and its price history.'), filter, box];
+  return [head('Step 1', 'Today’s price', 'Where each article stands today: shelf price, cost, margin after IVA, sales and its price history.'), filter, box];
 };
 /* import cost report (scripts/import_cost_report.py): ZCDC = Fresmart, VNCS = Sakidila wholesale; columns keep the report's own names */
 let CR;
@@ -625,7 +625,7 @@ V.competitors = () => {
     box.replaceChildren(compSelection());
   }
   draw();
-  return [head('Step 3', 'Competitor prices', 'What each competitor charges for our articles against today’s Fresmart shelf price. Upload the weekly competitor benchmark (Excel) to see the table.'), filter, box];
+  return [head('Step 2', 'Competitor prices', 'What each competitor charges for our articles against today’s Fresmart shelf price. Upload the weekly competitor benchmark (Excel) to see the table.'), filter, box];
 };
 function todayArticle(s) {
   const wrap = el('div', { style: 'display:grid;gap:18px' });
@@ -667,7 +667,7 @@ V.elasticity = () => {
     box.replaceChildren(SEL.code && BY_CODE.get(SEL.code) ? elasArticle(BY_CODE.get(SEL.code)) : elasSelection());
   }
   draw();
-  return [head('Step 4', 'Price elasticity', 'How strongly customers react to a price change for each article: what it means, how sure we are, and where the evidence ends.'),
+  return [head('Step 3', 'Price elasticity', 'How strongly customers react to a price change for each article: what it means, how sure we are, and where the evidence ends.'),
     el('div', { class: 'explain' }, el('b', {}, 'What the number means. '), 'Price elasticity is the % change in units for a 1% change in price. At ', el('b', {}, '−1.0'),
       ', a 10% rise loses about 10% of units. At ', el('b', {}, '−0.3'), ' customers barely react (a rise is safe for profit); at ', el('b', {}, '−2.5'),
       ' they react strongly (a rise loses profit, a cut may win it). Rises and cuts are measured apart, because customers often react more to one than the other.'), filter, box];
@@ -872,7 +872,7 @@ V.forecast = () => {
       el('div', { class: 'kpis' }, kpi('Gain, likely', fmt.usd(r.gain), `official plan ${fmt.usd(M.plan.gain)}`), kpi('Gain, cautious', fmt.usd(r.gainS), 'customers react 1.5x'), kpi('Price rises', fmt.n(r.rises), `${fmt.n(r.cuts)} cuts`),
         kpi('Basket rise', fmt.pct(r.basket, 2), `cap ${r.t.basket}%`), kpi('Units', fmt.pct(r.unitsPct), 'articles priced')),
       el('p', { class: 'note' }, 'Your plan is built here in the browser from each article’s own sales: it leaves out shoppers switching between brands, the sub-group profit check and shelf-price endings, so it differs a little from the official plan. To make it official, the optimiser is re-run in Python with your forecast and limits.'))); }
-  return [head('Step 5', 'Forecast & target', 'Use our forecast or upload your own, set the profit you want and the limits, and build a plan.'), out];
+  return [head('Step 4', 'Forecast & target', 'Use our forecast or upload your own, set the profit you want and the limits, and build a plan.'), out];
 };
 
 // ---------------------------------------------------------------- 5. Promotions
@@ -956,7 +956,7 @@ function perVals(code) {   // sums over the days of each forecast week that fall
   return { pg, pgc, pun, pu1 };
 }
 V.prices = () => {
-  if (PW === undefined) { loadPW().then(() => render()); return [head('Step 6', 'Recommended price', 'Loading…')]; }
+  if (PW === undefined) { loadPW().then(() => render()); return [head('Step 5', 'Recommended price', 'Loading…')]; }
   if (PW) perFix();
   if (PL.plan === 'custom' && !FC.result) PL.plan = 'official';
   PL.wave = ''; PL.conf = '';   // no wave / confidence filter on this page
@@ -988,7 +988,7 @@ V.prices = () => {
   const dirChips = el('div', { class: 'chips' }, chip('dir', 'changed', 'Price changes', all.filter((s) => s.chg).length), chip('dir', 'held', 'On shelf, held', all.filter((s) => !s.chg && s.shelf).length),
     chip('dir', 'flags', 'Changes with flags', all.filter((s) => s.chg && s.flags > 0).length), chip('dir', 'off', 'Not on shelf', all.filter((s) => !s.shelf).length), chip('dir', 'all', 'All', all.length));
   later(refresh);
-  return [head('Step 6', 'Recommended price', 'Today’s shelf price and the recommended price for every active article, with its expected effect. Click a row for the full detail.', planSeg, exportBtn),
+  return [head('Step 5', 'Recommended price', 'Today’s shelf price and the recommended price for every active article, with its expected effect. Click a row for the full detail.', planSeg, exportBtn),
     PL.plan === 'custom' ? el('div', { class: 'banner info' }, `Showing your plan from the Forecast & target page: ${fmt.n(FC.result.rises)} rises, gain ${fmt.usd(FC.result.gain)} a year. It is built from each article’s own sales, without brand switching or price endings.`) : null,
     periodCard(all, days),
     PW && !PER.locked ? null : (plView.apply(), plSec.append(hier, dirChips,
@@ -1140,7 +1140,7 @@ function finalRow(x) {
 }
 const FN = { group: '', sub: '', sd: '', code: '', dir: 'changed', q: '' };
 V.final = () => {
-  if (PW === undefined) { loadPW().then(() => render()); return [head('Step 8', 'Final price', 'Loading…')]; }
+  if (PW === undefined) { loadPW().then(() => render()); return [head('Step 7', 'Final price', 'Loading…')]; }
   if (PW) perFix();
   const fd = (d) => d3.utcFormat('%d %b %Y')(utc(d));
   const all = SKUS.filter((x) => x.shelf && x.price).map(finalRow);
@@ -1173,7 +1173,7 @@ V.final = () => {
   sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Final prices'), el('p', { class: 'sub' }, 'The recommended price for every article, or the price you set in the Price simulator. Click a row for the article.')), view.btns),
     hier, el('div', { class: 'chips' }, chip('changed', 'Price changes', ch.length), chip('yours', 'Set by you', yours.length), chip('held', 'Held', all.length - ch.length), chip('all', 'All', all.length)),
     el('div', { class: 'toolbar' }, el('input', { class: 'inp grow', type: 'search', placeholder: 'Search name or code', value: FN.q, oninput: (e) => { FN.q = e.target.value.trim().toLowerCase(); refresh(); } }), count), table);
-  return [head('Step 8', 'Final price', `The prices to put on the shelf: the recommended price, with the changes you set in the Price simulator. Period ${PW ? `${fd(PER.from)} – ${fd(PER.to)}` : '52 weeks'}.`, exportBtn,
+  return [head('Step 7', 'Final price', `The prices to put on the shelf: the recommended price, with the changes you set in the Price simulator. Period ${PW ? `${fd(PER.from)} – ${fd(PER.to)}` : '52 weeks'}.`, exportBtn,
       yours.length ? el('button', { class: 'btn', onclick: () => { if (confirm(`Put all ${yours.length} articles you set back to the recommended price?`)) { Object.keys(FINAL).forEach((k) => delete FINAL[k]); finalSave(); flowChanged('final'); render(); } } }, 'All back to recommended') : null),
     el('div', { class: 'kpis' }, kpi('Price changes', fmt.n(ch.length), `${fmt.n(ch.filter((r) => r.d > 0).length)} up, ${fmt.n(ch.filter((r) => r.d < 0).length)} down · ${fmt.n(yours.length)} set by you`),
       kpi('Gain, likely', fmt.usdSigned(d3.sum(all, (r) => r.pg)), `recommended only: ${fmt.usdSigned(recG)}`, d3.sum(all, (r) => r.pg) >= 0 ? 'up' : 'down'),
@@ -1348,12 +1348,12 @@ const FLOW_NEED = {
 };
 function confirmStep(id) { const need = FLOW_NEED[id] && FLOW_NEED[id](); if (need) { NOTICE = need; render(); return; }
   if (!DONE.includes(id)) DONE.push(id); flowSave(); const i = FLOW.indexOf(id); if (i < FLOW.length - 1) go(FLOW[i + 1]); else render(); }
-function flowReset() { DONE = []; flowSave(); go('overview'); }
+function flowReset() { DONE = []; flowSave(); go('today'); }
 function flowBar(id) {
   const i = FLOW.indexOf(id); const all = DONE.length === FLOW.length;
   return el('div', { class: 'flow-bar' }, el('div', { class: 'flow-steps' }, FLOW.map((f, j) => el('button', { class: 'flow-step' + (DONE.includes(f) ? ' done' : '') + (f === id ? ' cur' : ''), disabled: locked(f) || null,
       title: locked(f) ? 'Confirm the steps before to open this' : TITLES[f], onclick: () => go(f) }, el('span', { class: 'flow-n' }, DONE.includes(f) ? '✓' : locked(f) ? '🔒' : String(j + 1)), el('span', { class: 'flow-t' }, TITLES[f])))),
-    el('div', { class: 'flow-meta' }, all ? `All ${FLOW.length} steps confirmed` : `Step ${i + 1} of ${FLOW.length}`, DONE.length ? el('button', { class: 'linkbtn', onclick: () => { if (confirm('Lock all steps again and start from the Overview?')) flowReset(); } }, 'Start again') : null));
+    el('div', { class: 'flow-meta' }, all ? `All ${FLOW.length} steps confirmed` : `Step ${i + 1} of ${FLOW.length}`, DONE.length ? el('button', { class: 'linkbtn', onclick: () => { if (confirm('Lock all steps again and start from Today’s price?')) flowReset(); } }, 'Start again') : null));
 }
 function flowFoot(id) {
   const i = FLOW.indexOf(id), done = DONE.includes(id), last = i === FLOW.length - 1;
@@ -1363,10 +1363,10 @@ function flowFoot(id) {
     el('div', { class: 'flow-foot-r' }, done ? el('span', { class: 'flow-ok' }, '✓ Confirmed') : el('span', { class: 'note' }, last ? 'Confirm to finish the pricing steps' : `Confirm this step to open ${TITLES[FLOW[i + 1]]}`),
       done && !last ? el('button', { class: 'btn primary', onclick: () => go(FLOW[i + 1]) }, `${TITLES[FLOW[i + 1]]} →`) : done ? null : el('button', { class: 'btn primary', onclick: () => confirmStep(id) }, label)));
 }
-function go(id) { if (!V[id]) id = 'overview'; if (locked(id)) { NOTICE = `${TITLES[id]} opens after you confirm ${TITLES[FLOW[flowOpen()]]}.`; id = FLOW[flowOpen()]; }
+function go(id) { if (!V[id] || !TITLES[id]) id = 'today'; if (locked(id)) { NOTICE = `${TITLES[id]} opens after you confirm ${TITLES[FLOW[flowOpen()]]}.`; id = FLOW[flowOpen()]; }
   if (location.hash === '#' + id) render(); else location.hash = id; }
 function render() {
-  let id = V[location.hash.slice(1)] ? location.hash.slice(1) : 'overview';
+  let id = V[location.hash.slice(1)] && TITLES[location.hash.slice(1)] ? location.hash.slice(1) : 'today';
   if (locked(id)) { NOTICE = NOTICE || `${TITLES[id]} opens after you confirm ${TITLES[FLOW[flowOpen()]]}.`; id = FLOW[flowOpen()]; history.replaceState(null, '', '#' + id); }
   document.querySelectorAll('.nav-btn').forEach((b) => b.setAttribute('aria-current', b.dataset.page === id ? 'page' : 'false'));
   $('#crumb').textContent = TITLES[id];
