@@ -709,11 +709,16 @@ function elasSelection() {
   return el('div', { style: 'display:grid;gap:18px' },
     el('div', { class: 'kpis' }, order.map((b) => { const x = bands.find((y) => y[0] === b); return kpi(b, x ? fmt.n(x[1].n) : '0', x ? `${(x[1].rev / tot * 100).toFixed(0)}% of revenue` : 'no articles'); })),
     card('Every article in this selection', 'Rise elasticity; bigger dot = more revenue. Left = customers react strongly, right = they barely react. Click a dot for the article.', dist),
-    card('Articles', 'Click a row for the full explanation', dataTable({ rows, sort: { k: 'rev', dir: -1 }, pageSize: 100,
-      groups: [['Article', 1, 0], ['Price elasticity', 4, 1], ['Sales', 2, 2]], onRow: (r) => { SEL.code = r.code; store.set('sel', SEL); render(); }, cols: [
+    elasCard(dataTable({ rows, sort: { k: 'rev', dir: -1 }, pageSize: 100,
+      groups: [['Article', 1, 0], ['Price elasticity', 3, 1], ['Sales', 2, 2]], onRow: (r) => { SEL.code = r.code; store.set('sel', SEL); render(); }, cols: [
       { h: 'Article', key: 'name', f: artCell }, { h: 'Rise', key: 'e_rise', num: 1, f: (r) => r.e_rise.toFixed(2) }, { h: 'Cut', key: 'e_cut', num: 1, f: (r) => r.e_cut.toFixed(2) },
-      { h: 'Band', key: 'e', f: (r) => pill(bandOf(r.e), BAND_TONE[bandOf(r.e)]) }, { h: 'Confidence', key: 'conf', f: (r) => pill(r.conf, r.conf === 'High' ? 'ok' : r.conf === 'Low' ? 'warn' : '') },
+      { h: 'Band', key: 'e', f: (r) => pill(bandOf(r.e), BAND_TONE[bandOf(r.e)]) },
       { h: 'Stays in sub group', key: 'div', num: 1, f: (r) => fmt.pct((r.div || 0) * 100, 0, false) }, { h: 'Revenue', key: 'rev', num: 1, f: (r) => fmt.usd(r.rev) }] })));
+}
+function elasCard(table) {   // the Articles table on Price elasticity, with Full screen / Show all rows
+  const sec = el('section', { class: 'card xr-card pl-card' }), view = xrView(sec);
+  sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Articles'), el('p', { class: 'sub' }, 'Click a row for the full explanation')), view.btns), table);
+  view.apply(); return sec;
 }
 function elasArticle(s) {
   const wrap = el('div', { style: 'display:grid;gap:18px' });
