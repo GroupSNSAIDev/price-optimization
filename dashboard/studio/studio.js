@@ -177,6 +177,15 @@ function simScaled(s, d, f) {
 }
 
 // ---------------------------------------------------------------- drawer
+/* like articles: same sub group and short description; priced together (same % change), they react to each other's price */
+function likeArticles(s) {
+  const sib = SKUS.filter((x) => x.fam === s.fam).sort((a, b) => b.rev - a.rev);
+  const box = el('div', {}, el('div', { class: 'section-t' }, `Like articles (${sib.length}): priced together`));
+  box.append(el('p', { class: 'note' }, `Same sub group and short description. They share their price sensitivity and move by the same %; when the others get dearer this article sells more (cross-price elasticity ${(s.cross || 0).toFixed(2)}: +1% on the others ≈ ${fmt.pct(s.cross || 0, 2)} units here). An article held by a rule, or lifted to the Sakidila +5% floor, can differ.`));
+  box.append(el('dl', { class: 'kv' }, sib.flatMap((x) => [el('dt', {}, x.code === s.code ? el('b', {}, x.name) : x.name),
+    el('dd', {}, `${fmt.kz(x.price)} → `, x.chg ? el('b', {}, fmt.kz(x.new_price)) : 'hold', ' ', x.chg ? chgPill(x.chg) : null)])));
+  return box;
+}
 /* why this price: our price against Sakidila (wholesale) and the competitors, in our selling unit */
 function whyPrice(s) {
   const box = el('div', {}, el('div', { class: 'section-t' }, 'Why this price: Sakidila and competitors'));
@@ -218,6 +227,7 @@ function openSku(code) {
     el('div', { class: 'price-move' }, s.chg ? el('span', { class: 'from' }, fmt.kz(s.price)) : null, el('span', { class: 'to' }, fmt.kz(s.chg ? s.new_price : s.price)), s.chg ? chgPill(s.chg) : null)));
   body.append(el('div', { class: 'reason' }, s.reason || 'No change recommended.'));
   body.append(whyPrice(s));
+  if (s.fam) body.append(likeArticles(s));
   body.append(el('dl', { class: 'kv' },
     el('dt', {}, 'Gross-profit gain, 52 weeks'), el('dd', { class: s.gain > 0 ? 'up' : '' }, fmt.usdSigned(s.gain)),
     el('dt', {}, 'Cautious case'), el('dd', {}, fmt.usdSigned(s.gain_c)),
@@ -522,8 +532,6 @@ function todaySelection() {
     view.apply();
     crBox.append(sec); });
   return el('div', { style: 'display:grid;gap:18px' },
-    el('div', { class: 'kpis' }, kpi('Articles', fmt.n(rows.length), `${fmt.n(rows.filter((s) => s.shelf).length)} on the shelf`), kpi('Revenue, 52 weeks', fmt.usd(rev), 'with IVA, as recorded'),
-      kpi('Margin after IVA', rev ? fmt.pct(gp / rev * 100, 1, false) : '–', 'at today’s price and cost, sales-weighted'), kpi('Sold below cost', fmt.n(below), 'articles in this selection', below ? 'down' : '')),
     crBox);
 }
 
