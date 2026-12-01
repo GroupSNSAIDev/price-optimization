@@ -172,6 +172,11 @@ function simulate(s, d) {
     margin: (s.p_net * (1 + d) - s.cost) / (s.p_net * (1 + d)) * 100, shelf: s.price ? s.price * (1 + d) : null };
 }
 
+function simScaled(s, d, f) {
+  const p = simulate(s, d); if (!p || f == null || f === 1) return p;
+  return Object.assign({}, p, { units: p.units * f, gp0: p.gp0 * f, gp: p.gp * f, gain: p.gain * f, gainS: p.gainS * f, gainO: p.gainO * f });
+}
+
 // ---------------------------------------------------------------- drawer
 /* why this price: our price against Sakidila (wholesale) and the competitors, in our selling unit */
 function whyPrice(s) {
@@ -249,9 +254,9 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeDra
 function loadWeeklySku() { return WSKU ? Promise.resolve() : getJSON('data/weekly_sku.json').then((j) => { WSKU = j; }); }
 
 /* gain curve for one SKU, −15%..+15% */
-function curveChart(box, s, mark, h = 260) {
+function curveChart(box, s, mark, h = 260, f = 1) {
   box.replaceChildren();
-  const pts = d3.range(-15, 16).map((d) => simulate(s, d / 100)).filter(Boolean);
+  const pts = d3.range(-15, 16).map((d) => simScaled(s, d / 100, f)).filter(Boolean);
   const { w } = measure(box, h); const m = { t: 14, r: 14, b: 30, l: 58 };
   const x = d3.scaleLinear().domain([-15, 15]).range([m.l, w - m.r]);
   const ext = d3.extent(pts.flatMap((p) => [p.gainS, p.gainO, p.gain]).concat([0]));
@@ -265,12 +270,12 @@ function curveChart(box, s, mark, h = 260) {
   svg.append('line').attr('x1', m.l).attr('x2', w - m.r).attr('y1', y(0)).attr('y2', y(0)).attr('stroke', 'var(--plum-200)');
   svg.append('path').datum(pts).attr('fill', 'var(--gold-100)').attr('opacity', .9).attr('d', d3.area().x((p) => x(p.d * 100)).y0((p) => y(p.gainS)).y1((p) => y(p.gainO)));
   svg.append('path').datum(pts).attr('fill', 'none').attr('stroke', 'var(--plum)').attr('stroke-width', 2.4).attr('d', d3.line().x((p) => x(p.d * 100)).y((p) => y(p.gain)));
-  const rec = simulate(s, Math.round(s.chg) / 100);
+  const rec = simScaled(s, Math.round(s.chg) / 100, f);
   if (rec && s.chg) svg.append('circle').attr('cx', x(Math.round(s.chg))).attr('cy', y(rec.gain)).attr('r', 6).attr('fill', 'var(--gold-400)').attr('stroke', '#fff').attr('stroke-width', 2);
-  if (mark != null) { const p = simulate(s, mark / 100); svg.append('line').attr('x1', x(mark)).attr('x2', x(mark)).attr('y1', m.t).attr('y2', h - m.b).attr('stroke', 'var(--plum)').attr('stroke-dasharray', '3 3');
+  if (mark != null) { const p = simScaled(s, mark / 100, f); svg.append('line').attr('x1', x(mark)).attr('x2', x(mark)).attr('y1', m.t).attr('y2', h - m.b).attr('stroke', 'var(--plum)').attr('stroke-dasharray', '3 3');
     if (p) svg.append('circle').attr('cx', x(mark)).attr('cy', y(p.gain)).attr('r', 5).attr('fill', 'var(--plum)').attr('stroke', '#fff').attr('stroke-width', 2); }
   svg.append('rect').attr('x', m.l).attr('y', m.t).attr('width', w - m.l - m.r).attr('height', h - m.t - m.b).attr('fill', 'transparent')
-    .on('mousemove', (ev) => { const d = Math.round(x.invert(d3.pointer(ev)[0])); const p = simulate(s, d / 100); if (p) showTip(ev, `Price ${fmt.pct(d, 0)}`, [['Gain, likely', fmt.usdSigned(p.gain)], ['Cautious – optimistic', `${fmt.usdSigned(p.gainS)} – ${fmt.usdSigned(p.gainO)}`], ['Units', fmt.pct(p.unitsPct)]]); })
+    .on('mousemove', (ev) => { const d = Math.round(x.invert(d3.pointer(ev)[0])); const p = simScaled(s, d / 100, f); if (p) showTip(ev, `Price ${fmt.pct(d, 0)}`, [['Gain, likely', fmt.usdSigned(p.gain)], ['Cautious – optimistic', `${fmt.usdSigned(p.gainS)} – ${fmt.usdSigned(p.gainO)}`], ['Units', fmt.pct(p.unitsPct)]]); })
     .on('mouseleave', hideTip);
 }
 
@@ -1080,6 +1085,9 @@ V.simulator = () => {
     if (PW === undefined) { loadPW().then(() => render()); return [head('Try a price', 'Price simulator', 'Loading…')]; }
     return [head('Try a price', 'Price simulator', 'Pick a sub group or short description and change the price of all its articles at once, against the recommended prices.', simMode()), groupSim()];
   }
+  if (PW === undefined) { loadPW().then(() => render()); return [head('Try a price', 'Price simulator', 'Loading…')]; }
+  if (PW) perFix();
+  const fd = (d) => d3.utcFormat('%d %b %Y')(utc(d)), perTxt = PW ? `${fd(PER.from)} – ${fd(PER.to)}` : '52 weeks';
   const pool = SKUS.filter((s) => s.shelf && simulate(s, 0)).sort((a, b) => b.rev - a.rev);
   if (!SIM.code || !BY_CODE.get(SIM.code) || !simulate(BY_CODE.get(SIM.code), 0)) { SIM.code = (pool.find((s) => s.chg) || pool[0]).code; SIM.d = Math.round(BY_CODE.get(SIM.code).chg); }
   const out = el('div', { class: 'sim-grid' });
@@ -1093,23 +1101,23 @@ V.simulator = () => {
     res.replaceChildren(...(m.length ? m.map((s) => el('button', { class: 'result', onclick: () => { SIM.code = s.code; SIM.d = Math.round(s.chg); input.value = ''; res.hidden = true; draw(); } },
       el('span', { class: 'r-name' }, s.name), el('span', { class: 'r-sub' }, `${s.group} › ${s.sub} › ${s.sd} · ${s.code}`), el('span', { class: 'r-chg' }, chgPill(s.chg)))) : [el('div', { class: 'note', style: 'padding:8px' }, 'No article on the shelf matches')])); res.hidden = false; });
   function draw() {
-    const s = BY_CODE.get(SIM.code); const p = simulate(s, SIM.d / 100);
+    const s = BY_CODE.get(SIM.code), f = PW ? perShare(s.code) : 1; const p = simScaled(s, SIM.d / 100, f);
     const slider = el('input', { class: 'slider', type: 'range', min: -15, max: 15, step: 1, value: SIM.d, 'aria-label': 'Price change', oninput: (e) => { SIM.d = +e.target.value; draw(); } });
     left.replaceChildren(el('div', { class: 'combo' }, input, res),
       el('div', {}, pathEl(s, s.code), el('h2', { style: 'font-family:var(--f-display);font-weight:500;font-size:21px;margin:4px 0 6px;color:var(--ink)' }, s.name),
         el('div', { class: 'chips' }, chgPill(s.chg), pill(s.conf + ' confidence', s.conf === 'High' ? 'ok' : s.conf === 'Low' ? 'warn' : ''), s.kvi ? pill('Everyday KVI', 'plum') : null)),
-      el('div', {}, el('div', { class: 'note' }, 'Price change'), el('div', { class: 'sim-big' }, fmt.pct(SIM.d, 0)), slider,
+      el('div', {}, el('div', { class: 'note' }, `Price change · period ${perTxt}${PW ? (PER.locked ? ' (locked on Recommended price)' : ' (not locked yet: lock it on Recommended price)') : ''}`), el('div', { class: 'sim-big' }, fmt.pct(SIM.d, 0)), slider,
         el('div', { class: 'toolbar', style: 'margin-top:6px' }, el('button', { class: 'btn', onclick: () => { SIM.d = 0; draw(); } }, 'Today'), s.chg ? el('button', { class: 'btn primary', onclick: () => { SIM.d = Math.round(s.chg); draw(); } }, `Plan ${fmt.pct(s.chg, 1)}`) : null)),
-      el('dl', { class: 'kv' }, el('dt', {}, 'Shelf price'), el('dd', {}, p.shelf ? fmt.kz(p.shelf) : '–'), el('dt', {}, 'Units, 52 weeks'), el('dd', {}, `${fmt.n(p.units)} (${fmt.pct(p.unitsPct)})`),
-        el('dt', {}, 'Margin after IVA'), el('dd', {}, fmt.pct(p.margin, 1, false)), el('dt', {}, 'Gross profit, 52 weeks'), el('dd', {}, fmt.usd(p.gp)),
+      el('dl', { class: 'kv' }, el('dt', {}, 'Shelf price'), el('dd', {}, p.shelf ? fmt.kz(p.shelf) : '–'), el('dt', {}, 'Units in period'), el('dd', {}, `${fmt.n(p.units)} (${fmt.pct(p.unitsPct)})`),
+        el('dt', {}, 'Margin after IVA'), el('dd', {}, fmt.pct(p.margin, 1, false)), el('dt', {}, 'Gross profit in period'), el('dd', {}, fmt.usd(p.gp)),
         el('dt', {}, 'Gain, likely'), el('dd', { class: p.gain >= 0 ? 'up' : 'down' }, el('b', {}, fmt.usdSigned(p.gain))), el('dt', {}, 'Gain, cautious'), el('dd', {}, fmt.usdSigned(p.gainS)), el('dt', {}, 'Gain, optimistic'), el('dd', {}, fmt.usdSigned(p.gainO))),
       el('p', { class: 'note' }, `Tested range ${s.down != null ? `−${(s.down * 100).toFixed(0)}% to +${(s.up * 100).toFixed(0)}%` : 'unknown'} (shaded). Outside it the model has no evidence. This view counts the article's own sales only; the plan also counts shoppers switching between brands.`));
-    right.replaceChildren(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Gross-profit gain at every price'), el('p', { class: 'sub' }, 'Likely gain (line), cautious to optimistic range (gold), the plan’s price (gold dot) and your price (dashed)'))), chart,
+    right.replaceChildren(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Gross-profit gain at every price'), el('p', { class: 'sub' }, `In the period ${perTxt}. ` + 'Likely gain (line), cautious to optimistic range (gold), the plan’s price (gold dot) and your price (dashed)'))), chart,
       el('div', { class: 'legend' }, el('span', {}, el('i', { style: 'background:var(--plum)' }), 'Likely'), el('span', {}, el('i', { style: 'background:var(--gold-100)' }), 'Cautious – optimistic'), el('span', {}, el('i', { style: 'background:var(--plum-50);border:1px solid var(--line)' }), 'Tested range')));
-    later(() => curveChart(chart, s, SIM.d, 360));
+    later(() => curveChart(chart, s, SIM.d, 360, f));
   }
   draw();
-  return [head('Try a price', 'Price simulator', 'Move the price of any article on the shelf and see units, margin and gross profit over 52 weeks.', simMode()), out];
+  return [head('Try a price', 'Price simulator', 'Move the price of any article on the shelf and see units, margin and gross profit over the period locked on Recommended price.', simMode()), out];
 };
 
 V.scenarios = () => {
