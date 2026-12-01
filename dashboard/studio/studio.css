@@ -186,6 +186,8 @@ table.t .muted { color: var(--muted); font-size: 12px; }
 .sim-grid { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 1180px) { .sim-grid { grid-template-columns: 340px minmax(0, 1fr); } }
 .slider { width: 100%; accent-color: var(--plum); }
+.slider-scale { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted, #777); margin-top: 2px; }
+.slider-scale b { color: var(--ink); font-weight: 600; }
 .sim-big { font-family: var(--f-display); font-size: 40px; font-weight: 500; letter-spacing: -.02em; color: var(--plum); font-variant-numeric: tabular-nums; line-height: 1; }
 .kv { display: grid; grid-template-columns: 1fr auto; gap: 7px 14px; font-size: 13px; }
 .kv dt { color: var(--muted); } .kv dd { margin: 0; text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; }
