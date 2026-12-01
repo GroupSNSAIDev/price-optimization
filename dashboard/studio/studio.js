@@ -186,7 +186,6 @@ function whyPrice(s) {
     if (vs && zs && s.price) {
       const sak = s.price * vs / zs, floor = sak * 1.05, imp = s.role === 'KVI' && s.imp && s.imp !== 'Local';
       line('Sakidila (wholesale) price', fmt.kz(sak));
-      line('Sakidila + 5% (minimum)', fmt.kz(floor));
       line('Recommended vs Sakidila', fmt.pct((rec / sak - 1) * 100, 1), rec >= floor - 0.5 ? 'up' : 'down');
       notes.append(el('p', { class: 'note' }, imp ? (rec >= floor - 0.5 ? `Imported KVI: the price must be at least Sakidila + 5%; the recommendation respects it.` : `Imported KVI below Sakidila + 5%: check this price.`)
         : `Sakidila + 5% is applied to imported KVIs; for this article it is shown for information.` + ` From ${cr.source} (${cr.file_date}), in our selling unit.`));
