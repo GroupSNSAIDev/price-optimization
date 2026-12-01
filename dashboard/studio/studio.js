@@ -975,7 +975,7 @@ function periodCard(all, days) {
     el('div', { class: 'toolbar' }, PER.locked
         ? [el('span', { class: 'flow-ok' }, `🔒 Period locked: ${fd(PER.from)} – ${fd(PER.to)}`), el('button', { class: 'btn', onclick: () => { PER.locked = false; store.set('period', PER); flowChanged('prices'); render(); } }, 'Change period')]
         : [el('button', { class: 'btn primary', onclick: () => { PER.locked = true; store.set('period', PER); render(); } }, '🔒 Lock and confirm period'), el('span', { class: 'note' }, 'The recommended prices appear once the period is locked.')]),
-    el('div', { class: 'kpis' }, kpi('Period', `${fmt.n(days)} days`, `${fd(PER.from)} – ${fd(PER.to)}`), kpi('Gain, likely', fmt.usd(g), 'gross profit, all articles shown'),
+    !PER.locked ? null : el('div', { class: 'kpis' }, kpi('Period', `${fmt.n(days)} days`, `${fd(PER.from)} – ${fd(PER.to)}`), kpi('Gain, likely', fmt.usd(g), 'gross profit in the locked period, all articles'),
       kpi('Gain, cautious', fmt.usd(gc), 'customers react 1.5x'), kpi('Units of changed articles', un ? fmt.pct((u1 / un - 1) * 100) : '–', 'in the period, at the new price')));
 }
 const SIM = { code: null, d: 0 };
