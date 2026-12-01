@@ -1047,7 +1047,7 @@ function groupSim() {
     const slider = el('input', { class: 'slider', type: 'range', min: -15, max: 15, step: 1, value: GS.d, 'aria-label': 'Price change for all articles', oninput: (e) => { GS.d = +e.target.value; GS.over = {}; gsSave(); draw(); } });
     const ctl = el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, `Price change for all ${fmt.n(arts.length)} articles`),
         el('p', { class: 'sub' }, `${GSEL.sd || GSEL.sub} · period ${fd(PER.from)} – ${fd(PER.to)}${PER.locked ? ' (locked on Recommended price)' : ' (not locked yet: lock it on Recommended price)'}`))),
-      el('div', { class: 'sim-big' }, fmt.pct(GS.d, 0)), slider,
+      el('div', { class: 'sim-big' }, GS.d ? fmt.pct(GS.d, 0) : 'Current price'), slider,
       el('div', { class: 'toolbar' }, el('button', { class: 'btn', onclick: () => { GS.d = 0; GS.over = {}; gsSave(); draw(); } }, 'Today'),
         el('button', { class: 'btn primary', onclick: () => { GS.over = Object.fromEntries(arts.map((x) => [x.code, Math.round(x.chg || 0)])); gsSave(); draw(); } }, 'Use the recommended price of each article'),
         el('button', { class: 'btn', onclick: () => { GS.d = best[0]; GS.over = {}; gsSave(); draw(); } }, `Best single change: ${fmt.pct(best[0], 0)} (${fmt.usdSigned(best[1])})`),
@@ -1109,7 +1109,7 @@ V.simulator = () => {
     left.replaceChildren(el('div', { class: 'combo' }, input, res),
       el('div', {}, pathEl(s, s.code), el('h2', { style: 'font-family:var(--f-display);font-weight:500;font-size:21px;margin:4px 0 6px;color:var(--ink)' }, s.name),
         el('div', { class: 'chips' }, chgPill(s.chg), pill(s.conf + ' confidence', s.conf === 'High' ? 'ok' : s.conf === 'Low' ? 'warn' : ''), s.kvi ? pill('Everyday KVI', 'plum') : null)),
-      el('div', {}, el('div', { class: 'note' }, `Price change · period ${perTxt}${PW ? (PER.locked ? ' (locked on Recommended price)' : ' (not locked yet: lock it on Recommended price)') : ''}`), el('div', { class: 'sim-big' }, fmt.pct(SIM.d, 0)), slider,
+      el('div', {}, el('div', { class: 'note' }, `Price change · period ${perTxt}${PW ? (PER.locked ? ' (locked on Recommended price)' : ' (not locked yet: lock it on Recommended price)') : ''}`), el('div', { class: 'sim-big' }, SIM.d ? fmt.pct(SIM.d, 0) : 'Current price'), slider,
         el('div', { class: 'toolbar', style: 'margin-top:6px' }, el('button', { class: 'btn', onclick: () => { SIM.d = 0; draw(); } }, 'Today'), s.chg ? el('button', { class: 'btn primary', onclick: () => { SIM.d = Math.round(s.chg); draw(); } }, `Plan ${fmt.pct(s.chg, 1)}`) : null)),
       el('dl', { class: 'kv' }, el('dt', {}, 'Shelf price'), el('dd', {}, p.shelf ? fmt.kz(p.shelf) : '–'), el('dt', {}, 'Units in period'), el('dd', {}, `${fmt.n(p.units)} (${fmt.pct(p.unitsPct)})`),
         el('dt', {}, 'Margin after IVA'), el('dd', {}, fmt.pct(p.margin, 1, false)), el('dt', {}, 'Gross profit in period'), el('dd', {}, fmt.usd(p.gp)),
