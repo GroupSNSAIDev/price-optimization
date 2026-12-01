@@ -260,7 +260,12 @@ def main():
     rules["R14 unit-loss guardrail"] = np.where((fr > 0) & (units < -np.where(op.ABC == "A", 10, 15) - 0.5), "FAIL", "PASS")
     rules["R16 supply at risk: no cut"] = np.where((fr < 0) & op.Supply_Risk.fillna(False), "FAIL", "PASS")
     rules["R19 not on shelf: no change"] = np.where((fr != 0) & ~op.in_scope.fillna(False), "FAIL", "PASS")
-    rules["R4/R5/R15 ladders, order, price lines"] = "not checked (needs pack data: short description phase)"
+    # like articles (same SubGroup + short description) move together: flag a family whose changes differ by > 3 points
+    if "Family" in op:
+        fam = op.Family.where(op.Family.notna() & op.in_scope.fillna(False).astype(bool))
+        spread = fr.groupby(fam).transform(lambda x: x.max() - x.min())
+        rules["R5 like articles move together"] = np.where(fam.notna() & (spread > 3), "FLAG", "PASS")
+    rules["R4/R15 ladders, price lines"] = "not checked (needs pack data)"
     # a rise to the Sakidila +5% floor is a business rule: a limit it breaks is flagged for review, not failed
     sak = (op.Rounding_Note.fillna("") == "Sakidila +5% floor").to_numpy()
     rules.loc[sak] = rules.loc[sak].replace("FAIL", "FLAG")
@@ -269,6 +274,8 @@ def main():
     basket = (op["Final_Change_%"].fillna(0) * op.Revenue_USD.fillna(0)).sum() / op.Revenue_USD.fillna(0).sum()
 
     # ---- H4 reasons
+    fam_n = op[op.in_scope.fillna(False).astype(bool)].Family.value_counts().to_dict() if "Family" in op else {}
+
     def reason(r):
         if r["Final_Change_%"] == 0 or r["Final_Change_%"] != r["Final_Change_%"]:
             return "Hold: " + (r.Hold_Reason if isinstance(r.Hold_Reason, str) else "no rise or cut pays within the guardrails")
@@ -277,7 +284,10 @@ def main():
                  f"margin {r['Margin_now_%']:.1f}% -> {r['Margin_new_%']:.1f}%"]
         if r["Cost_chg_26w_%"] == r["Cost_chg_26w_%"] and r["Cost_chg_26w_%"] - r["Price_chg_26w_%"] > 3:
             parts.append(f"cost +{r['Cost_chg_26w_%']:.0f}% vs price {r['Price_chg_26w_%']:+.0f}% in 26 weeks")
-        if r.Diversion > 0.2:
+        if isinstance(r.get("Family"), str):
+            n = fam_n.get(r.Family, 1) - 1
+            parts.append(f"moves with {n} like article{'s' if n > 1 else ''} ({r.Family.split(' | ')[-1]}), cross effect {r.Cross:.2f}")
+        elif r.Diversion > 0.2:
             parts.append(f"{r.Diversion * 100:.0f}% of lost sales stay with SubGroup rivals")
         parts.append(f"units {r['Units_chg_%']:+.1f}%, GP {r['GP_gain_52w_$']:+,.0f} $/yr")
         return "; ".join(parts)

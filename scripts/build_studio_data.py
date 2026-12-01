@@ -65,6 +65,11 @@ def price_list():
     pl["Elasticity_Plan"] = pl.Elasticity
     for c in ["Elasticity", "Rise", "Cut", "Cautious", "Diversion", "Confidence"]:
         pl[c] = pl.Code.map(el[c]).where(pl.Code.isin(el.index), pl[c])
+    cx_path = CL / "cross_elasticity.parquet"                                # like articles share their price sensitivity (allsku_cross.py)
+    if cx_path.exists():
+        cx = pd.read_parquet(cx_path).assign(Code=lambda x: x.Code.astype(str)).set_index("Code")
+        for c in ["Elasticity", "Rise", "Cut", "Cautious"]:
+            pl[c] = pl.Code.map(cx[c + "_F"]).where(pl.Code.map(cx[c + "_F"]).notna(), pl[c])
     pl["Role"] = pl.Code.map(sel.Role)
     pl["Import_Basis"] = pl.Code.map(sel.Import_Basis)
     pl["Price_Record"] = pl.Code.map(sel.Last_Price_Record).astype(str).str[:10]
@@ -94,6 +99,8 @@ def skus():
         "supply_risk": pl.Supply_Risk.fillna(False).astype(bool), "stockout": pl["Stockout_13w_%"],
         "up": pl.Range_Up, "down": pl.Range_Down, "repriced": pl["Repriced_26w_%"], "stores": pl.Stores_Priced,
         "kvi": pl.Insight.eq("Everyday KVI"), "lost_sales": pl.Code.map(so.Lost_sales_USD)})
+    if "Family" in pl:                                                        # like-article family and cross-price elasticity
+        d["fam"], d["cross"] = pl.Family.where(pl.Family.notna(), None), pl.Cross.fillna(0)
     if SELECTION:
         d["role"], d["imp"], d["price_date"], d["plan_price"] = pl.Role, pl.Import_Basis, pl.Price_Record, pl.Plan_Shelf_Price_KZ
         d["e_plan"] = pl.Elasticity_Plan

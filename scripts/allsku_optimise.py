@@ -22,6 +22,10 @@ G3  Volume vs GP frontier: unit-loss caps 5 / 10 / 15 / 20% for every SKU.
 G4  Scenarios: likely / cautious / optimistic, cost drift (CPI 0.6% a month), FX +10% on imported costs, KVI unlocked.
 G5  Timing: GP gain of the plan by start week (23 Nov, 30 Nov, 4 Jan, 1 Feb) over the first 13 weeks.
 G6  Limits waterfall: the plan before the step-3 limits, then each limit added in turn (what each one costs).
+D10 Like articles (allsku_cross.py): articles with the same SubGroup and short description share their price sensitivity,
+    react to each other's price (cross-price elasticity) and move as one block: the same % change for the whole family
+    (an article held by a rule keeps its own move; the Sakidila +5% floor stays a minimum). Switching inside a family is
+    the cross effect; the SubGroup diversion only shares lost sales with articles outside the family.
 
 Usage: python scripts/allsku_optimise.py [--forecast file.csv]   (CSV: SKU_Code, Week_Start, Units; chain level)
 Outputs: clean/allsku/optimal_prices.parquet, clean/allsku/weekly_impact.parquet, analysis/allsku/optimisation.xlsx
@@ -111,6 +115,18 @@ def inputs(forecast=None):
     base = bl.groupby("Code").Pred.sum().rename("Base_52w")
     d = d.join(base)
     d["Base_52w"] = d.Base_52w.fillna(0)
+    # D10 like articles: shared price sensitivity and cross-price elasticity (scripts/allsku_cross.py)
+    d["Family"], d["Cross"] = None, 0.0
+    cx_path = CL / "cross_elasticity.parquet"
+    if cx_path.exists():
+        cx = pd.read_parquet(cx_path).assign(Code=lambda x: x.Code.astype(str)).set_index("Code")
+        cx = cx[cx.index.isin(d.index)]
+        for c in ["Elasticity", "Rise", "Cut", "Cautious"]:
+            d[c + "_Own"] = d[c]
+            v = cx[c + "_F"].dropna()
+            d.loc[v.index, c] = v
+        d.loc[cx.index, "Family"] = cx.Family
+        d.loc[cx.index, "Cross"] = cx.Cross.fillna(0)
     # imported KVIs (scripts/import_kvi_cost_floor.py): new-stock cost, and the Sakidila +5% floor as a minimum change
     cf_path = CL / "cost_floor.parquet"
     d["Floor_Min_Chg"] = np.nan
@@ -191,17 +207,37 @@ class Group:
         self.share = rev / rev.sum() if rev.sum() > 0 else np.zeros(len(rev))
         self.GP0 = self.B * (self.P - self.C)
         self.W = d.Revenue_USD.fillna(0).to_numpy(float) * FX               # basket weight (sales, as in the rules check)
+        fam = d.Family.where(d.Family.notna(), None).tolist() if "Family" in d else [None] * len(self.codes)
+        self.fam = fam
+        self.cross = d.Cross.fillna(0).to_numpy(float) if "Cross" in d else np.zeros(len(self.codes))
+        n = len(self.codes)
+        fc = pd.Series([f if f is not None else np.nan for f in fam], dtype="object").astype("category").cat.codes.to_numpy()
+        same = (fc[:, None] == fc[None, :]) & (fc[:, None] >= 0)
+        np.fill_diagonal(same, False)
+        self.same = same                                                      # like articles (same family), not itself
+        self.has_cross = bool(same.any() and (self.cross > 0).any())
+        self.recv = (~same) & ~np.eye(n, dtype=bool)                          # SubGroup diversion goes to articles outside the family
+        self.tail = ((d.Confidence == "Low") & (d.ABC == "C")).to_numpy() if "ABC" in d else np.zeros(n, bool)
+        o = np.argsort(self.P)                                                # price order: neighbours within 10% keep their order
+        pr = [(a, b) for a, b in zip(o[:-1], o[1:]) if self.P[b] / self.P[a] - 1 < 0.10]
+        self.pa, self.pb = np.array([a for a, _ in pr], int), np.array([b for _, b in pr], int)
 
     def units(self, dd, case="L"):
         eR, eC = {"L": (self.eR, self.eC), "S": (self.eRs, self.eCs), "O": (self.eRo, self.eCo)}[case]
         own = self.B * np.where(dd > 0, (1 + dd) ** eR, (1 + dd) ** eC)
         if len(dd) < 2:
             return own
-        # value of sales a SKU loses (+) or wins (-) that stays in the SubGroup, shared out to the other members
-        # in proportion to their sales: gain_j = sum over i != j of lost_i * share_j / (1 - share_i)
-        lost = (self.B - own) * self.P * self.div
-        a = lost / np.maximum(1 - self.share, 1e-9)
-        gain_val = self.share * (a.sum() - a)
+        if self.has_cross:                                                   # like articles: their price moves this one's units
+            lw = self.same * (self.B * self.P)[None, :]
+            tot = lw.sum(axis=1)
+            sib = np.where(tot > 0, (lw * np.log1p(dd)[None, :]).sum(axis=1) / np.where(tot > 0, tot, 1), 0.0)
+            own = own * np.exp(self.cross * sib)
+        # value of sales a SKU loses (+) or wins (-) that stays in the SubGroup, shared out to the members outside its own
+        # family in proportion to their sales: gain_j = sum over i of lost_i * share_j / (sum of share over i's receivers)
+        lost = (self.B - own_only(self, dd, eR, eC)) * self.P * self.div
+        den = (self.recv * self.share[None, :]).sum(axis=1)
+        a = np.where(den > 1e-9, lost / np.maximum(den, 1e-9), 0.0)
+        gain_val = self.share * (self.recv * a[:, None]).sum(axis=0)
         return own + gain_val / (self.P * (1 + dd))
 
     def gp(self, dd, case="L"):
@@ -209,11 +245,53 @@ class Group:
         return u * (self.P * (1 + dd) - self.C), u
 
 
+def own_only(G, dd, eR, eC):
+    return G.B * np.where(dd > 0, (1 + dd) ** eR, (1 + dd) ** eC)
+
+
+def blocks(G, allowed):
+    """moves are chosen per block: a like-article family moves as one (same % change), every other article alone.
+    Each block: (indices, options) with options = list of (x, values for the indices)."""
+    out, done = [], set()
+    fams = {}
+    for i, f in enumerate(G.fam):
+        if f is not None:
+            fams.setdefault(f, []).append(i)
+    for f, idx in fams.items():
+        free = [i for i in idx if len(allowed[G.codes[i]]) > 1 and not G.tail[i]]
+        if len(free) < 2:
+            continue
+        def val(i, x):
+            a = allowed[G.codes[i]]
+            if any(abs(x - y) < 1e-9 for y in a):
+                return x
+            if a and min(a) > 0 and x < min(a):                                 # Sakidila floor: at least its minimum
+                return min(a)
+            return None
+        opts = []
+        for x in GRID:
+            v = [val(i, x) for i in free]
+            if all(y is not None for y in v):
+                opts.append((float(x), np.array(v, float)))
+        if not opts:
+            continue
+        out.append((free, opts))
+        done.update(free)
+    for i, c in enumerate(G.codes):
+        if i not in done:
+            out.append(([i], [(float(x), np.array([x], float)) for x in allowed[c]]))
+    return out
+
+
 def rise_limit(m):
     return m if SUB_RISE_SHARE >= 1 else max(1, int(SUB_RISE_SHARE * m))
 
 
 def feasible(G, dd, caps, low):
+    if len(G.pa):
+        q = G.P * (1 + dd)
+        if np.any(q[G.pb] < q[G.pa] - 1e-6):
+            return False
     if (dd > 0).sum() > rise_limit(len(dd)):
         return False
     u_l = G.units(dd, "L")
@@ -232,19 +310,20 @@ def feasible(G, dd, caps, low):
 
 def coord_ascent(G, allowed, caps, low, rounds=6):
     dd = np.zeros(len(G.codes))
+    BL = blocks(G, allowed)
     for _ in range(rounds):
         changed = False
-        for i, c in enumerate(G.codes):
-            best, bd = None, dd[i]
-            for x in allowed[c]:
-                t = dd.copy(); t[i] = x
+        for idx, opts in BL:
+            best, bv = None, dd[idx].copy()
+            for x, vals in opts:
+                t = dd.copy(); t[idx] = vals
                 if not feasible(G, t, caps, low):
                     continue
                 v = G.gp(t)[0].sum() - LAMBDA * (G.W * t).sum()
                 if best is None or v > best + 1e-6:
-                    best, bd = v, x
-            if bd != dd[i]:
-                dd[i], changed = bd, True
+                    best, bv = v, vals
+            if not np.allclose(bv, dd[idx]):
+                dd[idx], changed = bv, True
         if not changed:
             break
     return dd
@@ -318,21 +397,26 @@ def finalise(d, dd, allowed, caps_by_code):
         caps = np.array([caps_by_code[c] for c in G.codes])
         low = (g.Confidence == "Low").to_numpy()
         v = dd.reindex(G.codes).fillna(0).to_numpy()
-        for i, c in enumerate(G.codes):
-            if v[i] == 0:
+        for idx, opts in blocks(G, allowed):
+            cur = [x for x, vals in opts if np.allclose(vals, v[idx])]
+            if not cur or cur[0] == 0:
                 continue
-            t0 = v.copy(); t0[i] = 0
+            xc = cur[0]
+            zero = [vals for x, vals in opts if x == 0]
+            if not zero:
+                continue
+            t0 = v.copy(); t0[idx] = zero[0]
             g_opt, g_0 = G.gp(v)[0].sum(), G.gp(t0)[0].sum()
             gain = g_opt - g_0
-            loss_maker = G.P[i] < G.C[i]
-            if not loss_maker and (gain < MIN_GAIN_KZ_13W * 4 and gain < MIN_GAIN_PCT / 100 * max(G.GP0[i], 0)):
+            loss_maker = (G.P[idx] < G.C[idx]).any()
+            if not loss_maker and (gain < MIN_GAIN_KZ_13W * 4 and gain < MIN_GAIN_PCT / 100 * max(G.GP0[idx].sum(), 0)):
                 if feasible(G, t0, caps, low):
                     v = t0
                     continue
-            for x in sorted(allowed[c], key=abs):
-                if abs(x) >= abs(v[i]) or np.sign(x) != np.sign(v[i]):
+            for x, vals in sorted(opts, key=lambda o: abs(o[0])):
+                if abs(x) >= abs(xc) or np.sign(x) != np.sign(xc):
                     continue
-                t = v.copy(); t[i] = x
+                t = v.copy(); t[idx] = vals
                 if feasible(G, t, caps, low) and G.gp(t)[0].sum() - g_0 >= SMALLEST_MOVE * gain:
                     v = t
                     break
@@ -379,7 +463,7 @@ def basket(d, dd):
     return float((dd.reindex(d.index).fillna(0) * w).sum() / w.sum() * 100)
 
 
-def plan(d, allowed, caps, method="milp"):
+def plan(d, allowed, caps, method="coord"):
     x, _ = run_plan(d, allowed, caps, method)
     return finalise(d, x, allowed, caps)
 
@@ -392,6 +476,11 @@ def set_basket_penalty(d, allowed, caps):
     if b <= BASKET_MAX:
         return 0.0, b
     lo, hi = 0.0, 0.5
+    while hi < 16:                                                         # widen the range until the basket fits
+        LAMBDA = hi
+        if basket(d, plan(d, allowed, caps)) <= BASKET_MAX:
+            break
+        lo, hi = hi, hi * 2
     for _ in range(8):
         LAMBDA = (lo + hi) / 2
         b = basket(d, plan(d, allowed, caps))
@@ -450,9 +539,9 @@ def main():
             o = np.argsort(p)
             n += int(sum((p[b] / p[a] - 1 < 0.10) and q[b] < q[a] for a, b in zip(o[:-1], o[1:])))
         return n
-    g2 = pd.DataFrame([{"Optimiser": "Coordinate ascent (demo, with substitution)", **totals(res_c), "Order_breaks": order_breaks(dd_c), "Seconds": round(sec_c)},
-                       {"Optimiser": "MILP over price grid (HiGHS)", **totals(res_m), "Order_breaks": order_breaks(dd_m), "Seconds": round(sec_m)}])
-    pick = 0 if g2.loc[0, "GP_gain_likely_$"] - g2.loc[1, "GP_gain_likely_$"] > -0.01 * abs(g2.loc[1, "GP_gain_likely_$"]) and g2.loc[0, "Order_breaks"] <= g2.loc[1, "Order_breaks"] else 1
+    g2 = pd.DataFrame([{"Optimiser": "Coordinate ascent (like-article blocks, cross effect, substitution)", **totals(res_c), "Order_breaks": order_breaks(dd_c), "Seconds": round(sec_c)},
+                       {"Optimiser": "MILP over price grid (HiGHS, reference: no blocks)", **totals(res_m), "Order_breaks": order_breaks(dd_m), "Seconds": round(sec_m)}])
+    pick = 0   # coordinate ascent: the only optimiser that moves like-article families as one block and counts the cross effect
     dd = dd_c if pick == 0 else dd_m
     print(g2.round(1).to_string(index=False), "\nchosen:", g2.Optimiser[pick], flush=True)
     dd = finalise(d, dd, allowed, caps)
@@ -509,6 +598,8 @@ def main():
     out["Margin_new_%"] = (out.P * (1 + out.Change.fillna(0)) - out.C) / (out.P * (1 + out.Change.fillna(0))) * 100
     out["Catch_up_needed_%"] = (out.C / (1 - out.SubGroup.map(out.groupby("SubGroup").apply(lambda g: np.nanmedian(g["Margin_now_%"])) / 100)) / out.P - 1) * 100
     out.index.name = "Code"
+    fm = out[out.Family.notna() & out.Change.notna()].groupby("Family").Change.agg(lambda x: x.round(4).nunique())
+    print(f"like-article families: {len(fm)}, moving as one: {int((fm == 1).sum())}, with a rule-held or floor member: {int((fm > 1).sum())}", flush=True)
     out.reset_index().to_parquet(CL / "optimal_prices.parquet", index=False)
     weekly.to_parquet(CL / "weekly_impact.parquet", index=False)
     T = totals(res)
