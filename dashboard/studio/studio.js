@@ -819,16 +819,17 @@ V.forecast = () => {
       const diff = [...m.entries()].map(([c, u]) => ({ s: BY_CODE.get(c), ours: BY_CODE.get(c).units, theirs: u })).filter((r) => r.ours > 0).sort((a, b) => Math.abs(b.theirs - b.ours) - Math.abs(a.theirs - a.ours)).slice(0, 10);
       FC.upload = m; FC.error = null; FC.info = { name: f.name, rows: p.rows, bad: p.bad, matched: m.size, unmatched, theirs: d3.sum([...m.entries()].filter(([c]) => BY_CODE.get(c).units > 0), ([, u]) => u), ours: d3.sum([...m.keys()], (c) => BY_CODE.get(c).units || 0) || 1, diff };
     } catch (e) { FC.error = `Could not read ${f.name}: ${e.message}.`; } flowChanged('forecast'); render(); }; rd.readAsText(f); }
-  const num = (key, label, hint, step = 1) => el('label', { class: 'field' }, label, el('input', { class: 'inp', type: 'number', step, min: 0, value: t[key], oninput: (e) => { t[key] = e.target.value === '' ? '' : +e.target.value; store.set('target', t); flowChanged('forecast'); } }), el('span', { class: 'hint' }, hint));
-  const chk = (key, label) => el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: t[key] || null, onchange: (e) => { t[key] = e.target.checked; store.set('target', t); flowChanged('forecast'); } }), label);
-  const tgCard = el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Target and limits'), el('p', { class: 'sub' }, 'Set the profit you want and the limits; leave the target empty to get the most profit within the limits'))),
-    el('div', { class: 'form-grid' }, el('label', { class: 'field' }, 'Profit gain target, US$ per year', el('input', { class: 'inp', type: 'number', step: 50000, min: 0, placeholder: 'e.g. 1500000', value: t.target, oninput: (e) => { t.target = e.target.value; store.set('target', t); flowChanged('forecast'); } }), el('span', { class: 'hint' }, `the official plan gains ${fmt.usd(M.plan.gain)}`)),
+  const num = (key, label, hint, step = 1) => el('label', { class: 'field' }, label, el('input', { class: 'inp', type: 'number', step, min: 0, value: t[key], disabled: TARGET_LOCKED || null, oninput: (e) => { t[key] = e.target.value === '' ? '' : +e.target.value; store.set('target', t); flowChanged('forecast'); } }), el('span', { class: 'hint' }, hint));
+  const chk = (key, label) => el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: t[key] || null, disabled: TARGET_LOCKED || null, onchange: (e) => { t[key] = e.target.checked; store.set('target', t); flowChanged('forecast'); } }), label);
+  const tgCard = el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Target and limits'), el('p', { class: 'sub' }, 'Set the profit you want and the limits; leave the target empty to get the most profit within the limits')), TARGET_LOCKED ? el('span', { class: 'pill' }, '🔒 Locked') : null),
+    TARGET_LOCKED ? el('div', { class: 'banner info' }, `Locked for now. The plan is the official optimiser run (rises up to 8%, low-confidence up to 5%, basket up to 1.8%, Sakidila +5% floor on imported KVIs): gain ${fmt.usd(M.plan.gain)} a year. Confirm this step to continue.`) : null,
+    el('div', { class: 'form-grid' }, el('label', { class: 'field' }, 'Profit gain target, US$ per year', el('input', { class: 'inp', type: 'number', step: 50000, min: 0, placeholder: 'e.g. 1500000', value: t.target, disabled: TARGET_LOCKED || null, oninput: (e) => { t.target = e.target.value; store.set('target', t); flowChanged('forecast'); } }), el('span', { class: 'hint' }, `the official plan gains ${fmt.usd(M.plan.gain)}`)),
       num('maxRise', 'Biggest price rise, %', 'any article'), num('lowRise', 'Biggest rise, low-confidence articles, %', 'less evidence, smaller steps'), num('unitCap', 'Most units an article may lose, %', 'per article, likely case'),
       num('basket', 'Basket rise cap, %', 'sales-weighted, all articles', 0.1)),
     el('div', { class: 'toolbar' }, chk('holdKvi', 'Hold everyday KVIs (112 articles)'), chk('cuts', 'Allow price cuts'),
-      el('button', { class: 'btn primary', style: 'margin-left:auto', onclick: () => { FC.result = planWith(t, FC.source === 'upload' ? FC.upload : null); flowChanged('forecast'); FC.stale = false; render(); } }, 'Build my plan')));
+      el('button', { class: 'btn primary', style: 'margin-left:auto', disabled: TARGET_LOCKED || null, title: TARGET_LOCKED ? 'Locked for now' : null, onclick: () => { FC.result = planWith(t, FC.source === 'upload' ? FC.upload : null); flowChanged('forecast'); FC.stale = false; render(); } }, 'Build my plan')));
   out.append(fcCard, monthCard(), tgCard);
-  if (FC.result) { const r = FC.result;
+  if (FC.result && !TARGET_LOCKED) { const r = FC.result;
     out.append(el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Your plan'), el('p', { class: 'sub' }, `${r.source === 'upload' ? 'Your uploaded forecast' : 'Current forecast'} · rises ≤ ${r.t.maxRise}% (low confidence ≤ ${r.t.lowRise}%) · units ≤ −${r.t.unitCap}% · basket ≤ ${r.t.basket}%`)),
         el('button', { class: 'btn primary', onclick: () => { PL.plan = 'custom'; go('prices'); } }, 'See it in Recommended price →')),
       r.met === false ? el('div', { class: 'banner warn' }, `The target of ${fmt.usd(r.target)} cannot be reached within these limits; the best is ${fmt.usd(r.gain)}. Loosen a limit or lower the target.`)
@@ -1148,8 +1149,9 @@ const locked = (id) => FLOW.includes(id) && FLOW.indexOf(id) > flowOpen();
 function flowSave() { store.set('flow', DONE); buildNav(); }
 /* a change on a confirmed step un-confirms it and every step after it */
 function flowChanged(id) { if (id === 'forecast') FC.stale = true; if (!DONE.includes(id)) return; DONE = DONE.filter((d) => FLOW.indexOf(d) < FLOW.indexOf(id)); flowSave(); }
+const TARGET_LOCKED = true;   // Target and limits locked for now: the plan is the official optimiser run
 const FLOW_NEED = {
-  forecast: () => !FC.result ? 'Build your plan first: choose the forecast, set the target and press Build my plan.' : FC.stale ? 'You changed the forecast or a limit: press Build my plan again first.' : '',
+  forecast: () => TARGET_LOCKED ? '' : !FC.result ? 'Build your plan first: choose the forecast, set the target and press Build my plan.' : FC.stale ? 'You changed the forecast or a limit: press Build my plan again first.' : '',
 };
 function confirmStep(id) { const need = FLOW_NEED[id] && FLOW_NEED[id](); if (need) { NOTICE = need; render(); return; }
   if (!DONE.includes(id)) DONE.push(id); flowSave(); const i = FLOW.indexOf(id); if (i < FLOW.length - 1) go(FLOW[i + 1]); else render(); }
