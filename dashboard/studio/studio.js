@@ -750,18 +750,27 @@ function parseForecast(text) {
 // monthly forecast to March, every article shown (data/forecast_month.json)
 let FCM;
 const FCV = store.get('fcview', { what: 'units', basis: 'now' });
+const FSEL = Object.assign({ group: '', sub: '', sd: '', code: '', role: '' }, store.get('fcsel', {}));
 function loadFCM() { return FCM !== undefined ? Promise.resolve(FCM) : getJSON('data/forecast_month.json').then((j) => { FCM = j; return j; }).catch(() => { FCM = null; return null; }); }
 function monthCard() {
   const sec = el('section', { class: 'card xr-card' }), box = el('div', {});
   loadFCM().then((f) => {
     if (!f) { sec.append(el('p', { class: 'note' }, 'No monthly forecast in the data (run scripts/build_studio_data.py).')); return; }
-    const view = xrView(sec), bar = el('div', { class: 'xr-bar' }), tbl = el('div', {}), kp = el('div', { class: 'kpis' });
-    const rows = SKUS.filter((x) => inSel(x) && f.skus[x.code]).sort((a, b) => b.rev - a.rev);
-    const missing = SKUS.filter((x) => inSel(x) && !f.skus[x.code]).length;
+    const view = xrView(sec), bar = el('div', { class: 'xr-bar' }), tbl = el('div', {}), kp = el('div', { class: 'kpis' }), flt = el('div', { class: 'fc-filter' }), sub = el('p', { class: 'sub' });
+    const pick = (x) => inSel(x, FSEL) && (!FSEL.code || x.code === FSEL.code) && (!FSEL.role || x.role === FSEL.role);
+    let rows = [], missing = 0;
     const seg = (key, opts) => el('div', { class: 'seg' }, opts.map(([k, label]) => el('button', { 'aria-pressed': String(FCV[key] === k), onclick: () => { FCV[key] = k; store.set('fcview', FCV); draw(); } }, label)));
     const val = (x, basis) => { const d = f.skus[x.code]; return FCV.what === 'units' ? d[basis] : d[basis === 'now' ? 'rev_now' : 'rev_new']; };
     const show = (v) => FCV.what === 'units' ? fmt.n(v, 0) : fmt.usd(v);
     function draw() {
+      rows = SKUS.filter((x) => pick(x) && f.skus[x.code]).sort((a, b) => b.rev - a.rev);
+      missing = SKUS.filter((x) => pick(x) && !f.skus[x.code]).length;
+      const roles = uniq(SKUS.map((x) => x.role).filter(Boolean));
+      flt.replaceChildren(hierFilter(FSEL, () => { store.set('fcsel', FSEL); draw(); }, { article: true }),
+        roles.length ? el('div', { class: 'chips' }, [['', 'All roles'], ...roles.map((r) => [r, r])].map(([v, t]) => el('button', { class: 'chip', 'aria-pressed': String(FSEL.role === v),
+          onclick: () => { FSEL.role = v; store.set('fcsel', FSEL); draw(); } }, t))) : null,
+        (FSEL.group || FSEL.sub || FSEL.sd || FSEL.code || FSEL.role) ? el('button', { class: 'linkbtn', onclick: () => { Object.assign(FSEL, { group: '', sub: '', sd: '', code: '', role: '' }); store.set('fcsel', FSEL); draw(); } }, 'Clear filters') : null);
+      sub.textContent = `${fmt.n(rows.length)} articles${missing ? ` (${fmt.n(missing)} without a forecast)` : ''}. Our forecast from ${f.start}; each week is split across months by day. Units in each article’s base unit (KG, PC…).`;
       const basis = FCV.basis, M_ = f.months;
       const tot = M_.map((_, i) => d3.sum(rows, (x) => val(x, basis)[i]));
       kp.replaceChildren(...M_.map((m, i) => kpi(m, FCV.what === 'units' ? fmt.n(tot[i], 0) : fmt.usd(tot[i]), FCV.what === 'units' ? 'units, all articles shown' : 'sales with IVA')),
@@ -781,9 +790,7 @@ function monthCard() {
       xrTopScroll(tbl);
     }
     draw();
-    sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Forecast by month, to March'),
-      el('p', { class: 'sub' }, `${fmt.n(rows.length)} articles${missing ? ` (${fmt.n(missing)} without a forecast)` : ''}. Our forecast from ${f.start}; each week is split across months by day. Units in each article’s base unit (KG, PC…). Use the filter on Today’s price to narrow the articles.`))),
-      kp, bar, tbl);
+    sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Forecast by month, to March'), sub)), flt, kp, bar, tbl);
     view.apply();
   });
   return sec;
@@ -794,8 +801,7 @@ V.forecast = () => {
   const seg = el('div', { class: 'seg' }, ['current', 'upload'].map((k) => el('button', { 'aria-pressed': String(FC.source === k), onclick: () => { FC.source = k; flowChanged('forecast'); render(); } }, k === 'current' ? 'Use the current forecast' : 'Upload my forecast')));
   const fcCard = el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Forecast'), el('p', { class: 'sub' }, 'Units each article will sell in the next 52 weeks at today’s price')), seg));
   if (FC.source === 'current') {
-    fcCard.append(el('div', { class: 'banner info' }, `Our forecast: ${fmt.n(SKUS.filter((s) => s.units > 0).length)} articles, a blend of machine learning and the seasonal path (weekly error about ${fmt.pct(M.forecast[0].Mean_WAPE_week, 0, false)}, 13-week error ${fmt.pct(M.forecast[0].Mean_WAPE_13w, 0, false)}).`), chart);
-    later(() => { const ds = WEEKLY.weeks.map((d) => new Date(d)); lineChart(chart, { dates: ds, h: 240, yfmt: (v) => fmt.n(v / 1000, 0) + 'K', series: [{ name: 'Units, all articles', values: WEEKLY.chain.map((r) => r.Units_now), color: 'var(--plum)', width: 2.4 }] }); });
+    fcCard.append(el('div', { class: 'banner info' }, `Our forecast: ${fmt.n(SKUS.filter((s) => s.units > 0).length)} articles, a blend of machine learning and the seasonal path (weekly error about ${fmt.pct(M.forecast[0].Mean_WAPE_week, 0, false)}, 13-week error ${fmt.pct(M.forecast[0].Mean_WAPE_13w, 0, false)}). Month by month below.`));
   } else {
     const file = el('input', { type: 'file', accept: '.csv,text/csv', hidden: true, onchange: (e) => readFile(e.target.files[0]) });
     const drop = el('div', { class: 'drop', onclick: () => file.click(), ondragover: (e) => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'),

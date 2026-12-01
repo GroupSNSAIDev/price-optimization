@@ -334,3 +334,4 @@ body.xr-lock { overflow: hidden; }
 .xr-card.xr-full > div:last-child { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .xr-empty { display: grid; gap: 10px; justify-items: start; padding: 28px; border: 1px dashed var(--line); border-radius: 12px; background: var(--line-2); }
 .xr-empty p:first-child { font-weight: 600; margin: 0; }
+.fc-filter { display: grid; gap: 10px; }
