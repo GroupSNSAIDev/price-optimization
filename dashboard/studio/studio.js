@@ -901,27 +901,49 @@ function planRows() {
     return { ...s, chg: d, new_price: s.price ? s.price * (1 + d / 100) : s.price, gain: o ? o.gain : 0, gain_c: o ? o.gainS : 0, units_chg: o ? o.unitsPct : 0,
       m_new: s.p_net ? (s.p_net * (1 + d / 100) - s.cost) / (s.p_net * (1 + d / 100)) * 100 : s.m_now, wave: o ? 'Your plan' : 'Hold', reason: o ? `Your plan: ${fmt.pct(d, 0)} (built on the Forecast & target page)` : 'Your plan: no change' }; });
 }
+// the period on the Recommended price page: the new prices run from the start date to the end date (data/plan_weekly.json)
+let PW;
+const PER = store.get('period', { from: '', to: '' });
+function loadPW() { return PW !== undefined ? Promise.resolve(PW) : getJSON('data/plan_weekly.json').then((j) => { PW = j; return j; }).catch(() => { PW = null; return null; }); }
+const dayMs = 864e5, iso = (d) => d.toISOString().slice(0, 10), utc = (t) => new Date(t + 'T00:00:00Z');
+function perBounds() { const a = utc(PW.weeks[0]), b = new Date(utc(PW.weeks[PW.weeks.length - 1]).getTime() + 6 * dayMs); return [a, b]; }
+function perFix() {   // default: today (or the forecast start) to 31 Mar 2027; kept inside the forecast
+  const [lo, hi] = perBounds(), today = utc(iso(new Date()));
+  let a = PER.from ? utc(PER.from) : (today > lo ? today : lo), b = PER.to ? utc(PER.to) : utc('2027-03-31');
+  if (a < lo) a = lo; if (a > hi) a = hi; if (b > hi) b = hi; if (b < a) b = a;
+  PER.from = iso(a); PER.to = iso(b); store.set('period', PER);
+}
+function perVals(code) {   // sums over the days of each forecast week that fall inside the period
+  const w = PW && PW.skus[code]; if (!w) return { pg: 0, pgc: 0, pun: 0, pu1: 0 };
+  const a = utc(PER.from).getTime(), b = utc(PER.to).getTime() + dayMs; let pg = 0, pgc = 0, pun = 0, pu1 = 0;
+  PW.weeks.forEach((d, i) => { const s0 = utc(d).getTime(), e0 = s0 + 7 * dayMs, ov = Math.max(0, Math.min(e0, b) - Math.max(s0, a)) / (7 * dayMs);
+    if (ov > 0) { pg += w.g[i] * ov; pgc += w.gc[i] * ov; pun += w.un[i] * ov; pu1 += w.u1[i] * ov; } });
+  return { pg, pgc, pun, pu1 };
+}
 V.prices = () => {
+  if (PW === undefined) { loadPW().then(() => render()); return [head('Step 6', 'Recommended price', 'Loading…')]; }
+  if (PW) perFix();
   if (PL.plan === 'custom' && !FC.result) PL.plan = 'official';
-  const all = planRows();
+  const all = planRows().map((r) => Object.assign({}, r, PW ? perVals(r.code) : { pg: r.gain, pgc: r.gain_c, pun: 0, pu1: 0 }));
+  const days = PW ? Math.round((utc(PER.to) - utc(PER.from)) / dayMs) + 1 : 364;
   const count = el('span', { class: 'count' });
   const filt = () => all.filter((s) => (!PL.q || s.name.toLowerCase().includes(PL.q) || s.code.includes(PL.q)) && inSel(s, PL) && (!PL.wave || s.wave === PL.wave)
     && (!PL.conf || s.conf === PL.conf) && (!PL.role || s.role === PL.role) && (PL.dir === 'all' || (PL.dir === 'changed' && s.chg !== 0) || (PL.dir === 'held' && s.chg === 0 && s.shelf) || (PL.dir === 'flags' && s.flags > 0 && s.chg !== 0) || (PL.dir === 'off' && !s.shelf)));
   const cols = [
     { h: 'Article', key: 'name', f: artCell },
     { h: 'Today', key: 'price', num: 1, f: (r) => fmt.kz(r.price) }, { h: 'Recommended', key: 'new_price', num: 1, f: (r) => r.chg ? el('b', {}, fmt.kz(r.new_price)) : fmt.kz(r.price) },
-    { h: 'Change', key: 'chg', num: 1, f: (r) => chgPill(r.chg) }, { h: 'Units', key: 'units_chg', num: 1, f: (r) => r.chg ? fmt.pct(r.units_chg) : '–' },
+    { h: 'Change', key: 'chg', num: 1, f: (r) => chgPill(r.chg) }, { h: 'Units in period', key: 'pu1', num: 1, f: (r) => r.chg && r.pun ? fmt.pct((r.pu1 / r.pun - 1) * 100) : '–' },
     { h: 'Margin now → new', key: 'm_now', num: 1, f: (r) => r.m_now == null ? '–' : r.chg ? `${r.m_now.toFixed(1)}% → ${r.m_new.toFixed(1)}%` : `${r.m_now.toFixed(1)}%` },
-    { h: 'Gain', key: 'gain', num: 1, f: (r) => r.gain ? fmt.usdSigned(r.gain) : '–' },
+    { h: 'Gain in period', key: 'pg', num: 1, f: (r) => Math.abs(r.pg) >= 0.5 ? fmt.usdSigned(r.pg) : '–' },
     { h: 'Confidence', key: 'conf', f: (r) => pill(r.conf || '–', r.conf === 'High' ? 'ok' : r.conf === 'Low' ? 'warn' : '') },
     { h: 'Wave', key: 'wave', f: (r) => el('span', { class: 'muted', style: 'white-space:nowrap' }, r.wave) }];
-  const table = dataTable({ cols, rows: filt(), sort: { k: 'gain', dir: -1 }, onRow: (r) => openSku(r.code), pageSize: 100 });
-  const refresh = () => { const rs = filt(); table.update(rs); count.textContent = `${fmt.n(rs.length)} articles · their gain ${fmt.usd(d3.sum(rs, (r) => r.gain))} a year`; };
+  const table = dataTable({ cols, rows: filt(), sort: { k: 'pg', dir: -1 }, onRow: (r) => openSku(r.code), pageSize: 100 });
+  const refresh = () => { const rs = filt(); table.update(rs); count.textContent = `${fmt.n(rs.length)} articles · their gain ${fmt.usd(d3.sum(rs, (r) => r.pg))} in the period`; };
   const chip = (key, val, label, n) => { const b = el('button', { class: 'chip', 'aria-pressed': String(PL[key] === val), onclick: () => { PL[key] = val; b.parentElement.querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', 'false')); b.setAttribute('aria-pressed', 'true'); refresh(); } }, label, n != null ? el('span', { class: 'n' }, fmt.n(n)) : null); return b; };
   const sel = (key, label, opts) => el('select', { class: 'sel', 'aria-label': label, onchange: (e) => { PL[key] = e.target.value; refresh(); } }, el('option', { value: '' }, label), opts.map((o) => el('option', { value: o, selected: PL[key] === o || null }, o)));
   const exportBtn = el('button', { class: 'btn', onclick: () => csvDownload(PL.plan === 'custom' ? 'fresmart_recommended_prices_your_plan.csv' : 'fresmart_recommended_prices.csv', [['Code', 'code'], ['Article', 'name'], ['MainGroup', 'group'], ['SubGroup', 'sub'],
     ['ShortDesc', 'sd'], ['Shelf price today Kz', 'price'], ['Recommended price Kz', (r) => (r.chg ? r.new_price : r.price)], ['Change %', (r) => r.chg.toFixed(2)], ['Units change %', 'units_chg'], ['Margin now %', 'm_now'], ['Margin new %', 'm_new'],
-    ['GP gain 52w USD', 'gain'], ['GP gain cautious USD', 'gain_c'], ['Confidence', 'conf'], ['Wave', 'wave'], ['Role', 'role'], ['Import', 'imp'], ['Price date', 'price_date'], ['Reason', 'reason']], filt()) }, '↓ Export CSV');
+    ['Period start', () => PER.from], ['Period end', () => PER.to], ['GP gain in period USD', (r) => Math.round(r.pg)], ['GP gain in period cautious USD', (r) => Math.round(r.pgc)], ['Units in period today', (r) => Math.round(r.pun)], ['Units in period new price', (r) => Math.round(r.pu1)], ['GP gain 52w USD', 'gain'], ['Confidence', 'conf'], ['Wave', 'wave'], ['Role', 'role'], ['Import', 'imp'], ['Price date', 'price_date'], ['Reason', 'reason']], filt()) }, '↓ Export CSV');
   const planSeg = el('div', { class: 'seg' }, el('button', { 'aria-pressed': String(PL.plan === 'official'), onclick: () => { PL.plan = 'official'; render(); } }, 'Official plan'),
     el('button', { 'aria-pressed': String(PL.plan === 'custom'), disabled: FC.result ? null : true, title: FC.result ? null : 'Build a plan on the Forecast & target page first', onclick: () => { PL.plan = 'custom'; render(); } }, 'Your plan'));
   const hier = el('div', {});
@@ -932,6 +954,7 @@ V.prices = () => {
   later(refresh);
   return [head('Step 6', 'Recommended price', 'Today’s shelf price and the recommended price for every active article, with its expected effect. Click a row for the full detail.', planSeg, exportBtn),
     PL.plan === 'custom' ? el('div', { class: 'banner info' }, `Showing your plan from the Forecast & target page: ${fmt.n(FC.result.rises)} rises, gain ${fmt.usd(FC.result.gain)} a year. It is built from each article’s own sales, without brand switching or price endings.`) : null,
+    periodCard(all, days),
     el('section', { class: 'card' }, hier, dirChips,
       el('div', { class: 'toolbar' }, el('input', { class: 'inp grow', type: 'search', placeholder: 'Search name or code', value: PL.q, oninput: (e) => { PL.q = e.target.value.trim().toLowerCase(); refresh(); } }),
         sel('wave', 'All waves', PL.plan === 'custom' ? ['Your plan', 'Hold'] : ['Wave 1', 'Review then Wave 1', 'Test', 'Hold'].concat(M.selection ? ['Re-price'] : [])),
@@ -939,6 +962,24 @@ V.prices = () => {
       table)];
 };
 
+function periodCard(all, days) {
+  if (!PW) return el('div', { class: 'banner warn' }, 'No weekly plan data (run scripts/build_studio_data.py): gains are for 52 weeks.');
+  const [lo, hi] = perBounds();
+  const set = (from, to) => { PER.from = from; PER.to = to; store.set('period', PER); render(); };
+  const date = (key, label) => el('label', { class: 'field' }, label, el('input', { class: 'inp', type: 'date', min: iso(lo), max: iso(hi), value: PER[key],
+    onchange: (e) => { if (!e.target.value) return; PER[key] = e.target.value; if (utc(PER.to) < utc(PER.from)) PER[key === 'from' ? 'to' : 'from'] = e.target.value; store.set('period', PER); render(); } }));
+  const add = (d, n) => iso(new Date(utc(d).getTime() + n * dayMs));
+  const preset = (label, from, to) => el('button', { class: 'chip', 'aria-pressed': String(PER.from === from && PER.to === to), onclick: () => set(from, to) }, label);
+  const ch = all.filter((r) => r.chg), g = d3.sum(all, (r) => r.pg), gc = d3.sum(all, (r) => r.pgc), un = d3.sum(ch, (r) => r.pun), u1 = d3.sum(ch, (r) => r.pu1);
+  const fd = (d) => d3.utcFormat('%d %b %Y')(utc(d));
+  return el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Period'),
+      el('p', { class: 'sub' }, `Choose when the new prices start and end. Gains and units below are for these dates (forecast from ${fd(iso(lo))} to ${fd(iso(hi))}).`))),
+    el('div', { class: 'form-grid' }, date('from', 'Start date'), date('to', 'End date')),
+    el('div', { class: 'chips' }, preset('4 weeks', PER.from, add(PER.from, 27)), preset('13 weeks', PER.from, add(PER.from, 90)), preset('To 31 Mar 2027', PER.from, iso(utc('2027-03-31') > hi ? hi : utc('2027-03-31'))),
+      preset('Full 52 weeks', iso(lo), iso(hi))),
+    el('div', { class: 'kpis' }, kpi('Period', `${fmt.n(days)} days`, `${fd(PER.from)} – ${fd(PER.to)}`), kpi('Gain, likely', fmt.usd(g), 'gross profit, all articles shown'),
+      kpi('Gain, cautious', fmt.usd(gc), 'customers react 1.5x'), kpi('Units of changed articles', un ? fmt.pct((u1 / un - 1) * 100) : '–', 'in the period, at the new price')));
+}
 const SIM = { code: null, d: 0 };
 V.simulator = () => {
   const pool = SKUS.filter((s) => s.shelf && simulate(s, 0)).sort((a, b) => b.rev - a.rev);

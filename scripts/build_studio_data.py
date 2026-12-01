@@ -9,6 +9,8 @@ Writes dashboard/studio/data/:
   flags.json    rule FLAGs / FAILs per SKU
   forecast_month.json  forecast by calendar month to March for every article shown: units and sales at today's price
                 and at the recommended price (weeks split across months by day)
+  plan_weekly.json  per article and week (52 weeks): GP gain likely / cautious (US$) and units now / at the new price,
+                for the Recommended price page's start and end dates
   history/gNN.json  weekly price history per SKU (one file per MainGroup): regular and selling price, cost (with IVA, per
                 sales pack) and units, Jan 2024 on
 Money in US dollars at 1,050 Kz, gross profit after IVA.
@@ -159,6 +161,20 @@ def forecast_month():
     return {"months": [m.strftime("%b %Y") for m in FC_MONTHS], "start": w.Week.min().strftime("%d %b %Y"), "skus": out}
 
 
+def plan_weekly():
+    """per article and forecast week: GP gain (likely, cautious; US$) and units now / at the recommended price"""
+    w = pd.read_parquet(CL / "weekly_impact.parquet")
+    plc = price_list()
+    w = w[w.Code.isin(set(plc.Code))].sort_values(["Code", "Week"])
+    weeks = sorted(w.Week.unique())
+    out = {}
+    for code, g in w.groupby("Code"):
+        g = g.set_index("Week").reindex(weeks).fillna(0)
+        out[code] = {"g": ((g.GP_new_L_KZ - g.GP_now_KZ) / FX).round(1).tolist(), "gc": ((g.GP_new_S_KZ - g.GP_now_KZ) / FX).round(1).tolist(),
+                     "un": g.Units_now.round(1).tolist(), "u1": g.Units_new_L.round(1).tolist()}
+    return {"weeks": [pd.Timestamp(x).strftime("%Y-%m-%d") for x in weeks], "skus": out}
+
+
 def history():
     """weekly price history per SKU, Jan 2024 on, split by MainGroup: shelf-equivalent regular and selling price, cost, units.
     Chain prices are per base unit; they are scaled to the sales pack with today's shelf price / the last 4 weeks' regular price."""
@@ -306,7 +322,7 @@ def main():
     print(f"history          {len(groups)} group files, {sum(len(d) for d in hist.values())} SKUs")
     m = meta()
     m["history_files"] = groups
-    for name, obj in [("meta", m), ("skus", skus()), ("weekly", wk), ("weekly_sku", wk_sku), ("flags", flags()), ("forecast_month", forecast_month())]:
+    for name, obj in [("meta", m), ("skus", skus()), ("weekly", wk), ("weekly_sku", wk_sku), ("flags", flags()), ("forecast_month", forecast_month()), ("plan_weekly", plan_weekly())]:
         p = OUT / f"{name}.json"
         p.write_text(json.dumps(obj, separators=(",", ":"), default=str), encoding="utf-8")
         print(f"{p.name:16s} {p.stat().st_size / 1024:8.0f} KB")
