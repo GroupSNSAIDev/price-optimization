@@ -61,7 +61,7 @@ const svgIcon = (name) => { const s = document.createElementNS('http://www.w3.or
 let M, SKUS, BY_CODE, WEEKLY, FLAGS, WSKU = null;
 const PAGES = [
   ['Pricing', [['overview', 'Overview', 'overview'], ['today', 'Today’s price', 'coin'], ['competitors', 'Competitor prices', 'tag'], ['elasticity', 'Price elasticity', 'curve'], ['forecast', 'Forecast & target', 'upload'],
-    ['promos', 'Promotions', 'promo'], ['prices', 'Recommended price', 'tag'], ['simulator', 'Simulator', 'sliders'], ['scenarios', 'Scenarios', 'layers']]],
+    ['prices', 'Recommended price', 'tag'], ['simulator', 'Simulator', 'sliders'], ['scenarios', 'Scenarios', 'layers']]],
   ['Go-live', [['rollout', 'Rollout & test', 'flag'], ['monitoring', 'Monitoring', 'activity']]],
   ['Control', [['rules', 'Business rules', 'shield'], ['stockouts', 'Stock-outs', 'box'], ['health', 'Model health', 'flask']]],
   ['Reference', [['portfolio', 'Portfolio', 'grid'], ['method', 'Method', 'book']]],
@@ -854,7 +854,7 @@ function promoCalc(s, disc, weeks) {
   return { wk, units: uL * weeks, extra: (uL - wk) * weeks, extraPct: (uL / wk - 1) * 100, promoPrice: s.price * (1 + d), own: own(uL), net: own(uL) - cannib(uL),
     netLo: own(uLo) - cannib(uLo), netHi: own(uHi) - cannib(uHi), revExtra: (uL * s.p_net * (1 + d) - wk * s.p_net) * weeks / FX, giveaway: wk * s.p_net * disc / 100 * weeks / FX, belowCost: m1 < 0 };
 }
-V.promos = () => {
+const promosPage = () => {
   const out = el('div', { style: 'display:grid;gap:18px' });
   const save = () => { store.set('promo', PROMO); flowChanged('promos'); };
   const add = (codes) => { codes.forEach((c) => { if (!PROMO.items.some((i) => i.code === c)) PROMO.items.push({ code: c, disc: PROMO.disc, weeks: PROMO.weeks }); }); save(); render(); };
@@ -930,7 +930,7 @@ V.prices = () => {
   const dirChips = el('div', { class: 'chips' }, chip('dir', 'changed', 'Price changes', all.filter((s) => s.chg).length), chip('dir', 'held', 'On shelf, held', all.filter((s) => !s.chg && s.shelf).length),
     chip('dir', 'flags', 'Changes with flags', all.filter((s) => s.chg && s.flags > 0).length), chip('dir', 'off', 'Not on shelf', all.filter((s) => !s.shelf).length), chip('dir', 'all', 'All', all.length));
   later(refresh);
-  return [head('Step 7', 'Recommended price', 'Today’s shelf price and the recommended price for every active article, with its expected effect. Click a row for the full detail.', planSeg, exportBtn),
+  return [head('Step 6', 'Recommended price', 'Today’s shelf price and the recommended price for every active article, with its expected effect. Click a row for the full detail.', planSeg, exportBtn),
     PL.plan === 'custom' ? el('div', { class: 'banner info' }, `Showing your plan from the Forecast & target page: ${fmt.n(FC.result.rises)} rises, gain ${fmt.usd(FC.result.gain)} a year. It is built from each article’s own sales, without brand switching or price endings.`) : null,
     el('section', { class: 'card' }, hier, dirChips,
       el('div', { class: 'toolbar' }, el('input', { class: 'inp grow', type: 'search', placeholder: 'Search name or code', value: PL.q, oninput: (e) => { PL.q = e.target.value.trim().toLowerCase(); refresh(); } }),
