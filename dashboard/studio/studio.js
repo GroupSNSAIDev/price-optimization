@@ -1010,7 +1010,76 @@ function periodCard(all, days) {
       kpi('Gain, cautious', fmt.usd(gc), 'customers react 1.5x'), kpi('Units of changed articles', un ? fmt.pct((u1 / un - 1) * 100) : '–', 'in the period, at the new price')));
 }
 const SIM = { code: null, d: 0 };
+/* simulator, group mode: every article of a sub group or short description at once, over the locked period */
+const GS = Object.assign({ mode: 'one', d: 0, over: {} }, store.get('gsim', {}));
+const GSEL = Object.assign({ group: '', sub: '', sd: '', code: '' }, store.get('gsel', {}));
+const gsSave = () => { store.set('gsim', GS); store.set('gsel', GSEL); };
+function perShare(code) {   // share of the article's 52-week units that falls in the locked period
+  const w = PW && PW.skus[code]; if (!w) return (utc(PER.to) - utc(PER.from) + dayMs) / (364 * dayMs);
+  const all = d3.sum(w.un); return all ? perVals(code).pun / all : 0;
+}
+function groupSim() {
+  if (PW) perFix();
+  const out = el('div', { style: 'display:grid;gap:18px' });
+  const pool = SKUS.filter((x) => x.shelf && simulate(x, 0));
+  const filt = el('section', { class: 'card' }), body = el('div', { style: 'display:grid;gap:18px' });
+  out.append(filt, body);
+  const fd = (d) => d3.utcFormat('%d %b %Y')(utc(d));
+  function draw() {
+    filt.replaceChildren(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Choose the articles'),
+      el('p', { class: 'sub' }, 'Pick a sub group, or narrow to a short description: every article in it is shown at once'))),
+      hierFilter(GSEL, () => { GS.over = {}; gsSave(); draw(); }));
+    if (!GSEL.sub && !GSEL.sd) { body.replaceChildren(el('div', { class: 'banner info' }, 'Choose a sub group (and a short description if you like) to see its articles.')); return; }
+    const arts = pool.filter((x) => inSel(x, GSEL)).sort((a, b) => b.rev - a.rev);
+    if (!arts.length) { body.replaceChildren(el('div', { class: 'banner warn' }, 'No article on the shelf with a price effect in this selection.')); return; }
+    const dOf = (x) => GS.over[x.code] != null ? GS.over[x.code] : GS.d;
+    const rows = arts.map((x) => { const f = perShare(x.code), d = dOf(x), p = simulate(x, d / 100), r = simulate(x, (x.chg || 0) / 100);
+      return { x, d, p, r, f, gain: p.gain * f, gainS: p.gainS * f, u0: x.units * f, u1: p.units * f, rgain: r.gain * f, ru1: r.units * f }; });
+    // the best single change for the whole selection (likely gain in the period), inside -15..+15
+    const best = d3.range(-15, 16).map((d) => [d, d3.sum(arts, (x) => simulate(x, d / 100).gain * perShare(x.code))]).sort((a, b) => b[1] - a[1])[0];
+    const tot = (k) => d3.sum(rows, (r) => r[k]), u0 = tot('u0');
+    const basket = (k) => d3.sum(rows, (r) => r.x.rev * (k === 'you' ? r.d : (r.x.chg || 0))) / d3.sum(rows, (r) => r.x.rev);
+    const slider = el('input', { class: 'slider', type: 'range', min: -15, max: 15, step: 1, value: GS.d, 'aria-label': 'Price change for all articles', oninput: (e) => { GS.d = +e.target.value; GS.over = {}; gsSave(); draw(); } });
+    const ctl = el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, `Price change for all ${fmt.n(arts.length)} articles`),
+        el('p', { class: 'sub' }, `${GSEL.sd || GSEL.sub} · period ${fd(PER.from)} – ${fd(PER.to)}${PER.locked ? ' (locked on Recommended price)' : ' (not locked yet: lock it on Recommended price)'}`))),
+      el('div', { class: 'sim-big' }, fmt.pct(GS.d, 0)), slider,
+      el('div', { class: 'toolbar' }, el('button', { class: 'btn', onclick: () => { GS.d = 0; GS.over = {}; gsSave(); draw(); } }, 'Today'),
+        el('button', { class: 'btn primary', onclick: () => { GS.over = Object.fromEntries(arts.map((x) => [x.code, Math.round(x.chg || 0)])); gsSave(); draw(); } }, 'Use the recommended price of each article'),
+        el('button', { class: 'btn', onclick: () => { GS.d = best[0]; GS.over = {}; gsSave(); draw(); } }, `Best single change: ${fmt.pct(best[0], 0)} (${fmt.usdSigned(best[1])})`),
+        Object.keys(GS.over).length ? el('button', { class: 'linkbtn', onclick: () => { GS.over = {}; gsSave(); draw(); } }, 'Clear article changes') : null),
+      el('div', { class: 'kpis' }, kpi('Your prices: gain', fmt.usdSigned(tot('gain')), `cautious ${fmt.usdSigned(tot('gainS'))}`, tot('gain') >= 0 ? 'up' : 'down'),
+        kpi('Your prices: units', u0 ? fmt.pct((tot('u1') / u0 - 1) * 100) : '–', `basket ${fmt.pct(basket('you'), 1)}`),
+        kpi('Recommended: gain', fmt.usdSigned(tot('rgain')), `${fmt.n(rows.filter((r) => r.x.chg).length)} of ${fmt.n(rows.length)} articles change`, 'up'),
+        kpi('Recommended: units', u0 ? fmt.pct((tot('ru1') / u0 - 1) * 100) : '–', `basket ${fmt.pct(basket('rec'), 1)}`)));
+    const sec = el('section', { class: 'card xr-card pl-card' }), view = xrView(sec);
+    const inp = (r) => el('input', { class: 'inp', type: 'number', step: 1, min: -15, max: 30, value: r.d, style: 'width:76px;text-align:right', onclick: (e) => e.stopPropagation(),
+      onchange: (e) => { const v = e.target.value === '' ? null : +e.target.value; if (v == null || v === GS.d) delete GS.over[r.x.code]; else GS.over[r.x.code] = v; gsSave(); draw(); } });
+    const cols = [
+      { h: 'Article', key: 'name', sortv: (r) => r.x.name, f: (r) => artCell(r.x) },
+      { h: 'Today', key: 'today', num: 1, sortv: (r) => r.x.price, f: (r) => fmt.kz(r.x.price) },
+      { h: 'Your change %', key: 'd', num: 1, f: inp },
+      { h: 'Your price', key: 'yp', num: 1, sortv: (r) => r.p.shelf, f: (r) => r.d ? el('b', {}, fmt.kz(r.p.shelf)) : fmt.kz(r.x.price) },
+      { h: 'Units', key: 'up', num: 1, sortv: (r) => r.p.unitsPct, f: (r) => r.d ? fmt.pct(r.p.unitsPct) : '–' },
+      { h: 'Margin now → yours', key: 'm', num: 1, sortv: (r) => r.p.margin, f: (r) => `${fmt.pct(r.x.m_now, 1, false)} → ${fmt.pct(r.p.margin, 1, false)}` },
+      { h: 'Gain in period', key: 'gain', num: 1, f: (r) => el('span', { class: r.gain >= 0 ? 'up' : 'down' }, fmt.usdSigned(r.gain)) },
+      { h: 'Best recommended', key: 'rec', num: 1, sortv: (r) => r.x.chg || 0, f: (r) => r.x.chg ? el('span', {}, el('b', {}, fmt.kz(r.x.new_price)), ' ', chgPill(r.x.chg)) : el('span', { class: 'muted' }, 'hold') },
+      { h: 'Recommended gain', key: 'rgain', num: 1, f: (r) => r.x.chg ? fmt.usdSigned(r.rgain) : '–' }];
+    const table = dataTable({ cols, rows, sort: { k: 'gain', dir: -1 }, onRow: (r) => openSku(r.x.code) });
+    sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Every article'), el('p', { class: 'sub' }, 'Change one article’s % to override the group change. Gains are gross profit in the locked period. Click a row for the article.')), view.btns), table);
+    view.apply();
+    body.replaceChildren(ctl, sec,
+      el('p', { class: 'note' }, 'Each article’s own price sensitivity only: shoppers moving between these articles are not counted, so the totals differ a little from the official plan. Outside an article’s tested range the model has no evidence.'));
+  }
+  draw();
+  return out;
+}
+const simMode = () => el('div', { class: 'seg' }, [['one', 'One article'], ['group', 'Sub group / short description']].map(([k, t]) =>
+  el('button', { 'aria-pressed': String(GS.mode === k), onclick: () => { GS.mode = k; gsSave(); render(); } }, t)));
 V.simulator = () => {
+  if (GS.mode === 'group') {
+    if (PW === undefined) { loadPW().then(() => render()); return [head('Try a price', 'Price simulator', 'Loading…')]; }
+    return [head('Try a price', 'Price simulator', 'Pick a sub group or short description and change the price of all its articles at once, against the recommended prices.', simMode()), groupSim()];
+  }
   const pool = SKUS.filter((s) => s.shelf && simulate(s, 0)).sort((a, b) => b.rev - a.rev);
   if (!SIM.code || !BY_CODE.get(SIM.code) || !simulate(BY_CODE.get(SIM.code), 0)) { SIM.code = (pool.find((s) => s.chg) || pool[0]).code; SIM.d = Math.round(BY_CODE.get(SIM.code).chg); }
   const out = el('div', { class: 'sim-grid' });
@@ -1040,7 +1109,7 @@ V.simulator = () => {
     later(() => curveChart(chart, s, SIM.d, 360));
   }
   draw();
-  return [head('Try a price', 'Price simulator', 'Move the price of any article on the shelf and see units, margin and gross profit over 52 weeks.'), out];
+  return [head('Try a price', 'Price simulator', 'Move the price of any article on the shelf and see units, margin and gross profit over 52 weeks.', simMode()), out];
 };
 
 V.scenarios = () => {
