@@ -373,6 +373,23 @@ V.today = () => {
 let CR;
 function loadCR() { return CR !== undefined ? Promise.resolve(CR) : getJSON('data/cost_report.json').then((j) => { j.by = new Map(j.rows.map((r) => [String(r[0]), Object.fromEntries(j.columns.map((c, i) => [c, r[i]]))])); CR = j; return j; }).catch(() => { CR = null; return null; }); }
 const crName = (c) => c.replace(/\s*\n\s*/g, '\n').trim();
+/* grouped tables: give every cell its block's colour (xc-<k>) and a divider before each block (xc-start) */
+function xrTint(table) {
+  const g = table.querySelector('tr.xr-groups'); if (!g) return table;
+  const map = []; [...g.children].forEach((th) => { const k = (th.className.match(/xr-g(\d)/) || [])[1] || '0'; const n = +th.colSpan || 1;
+    for (let i = 0; i < n; i++) map.push([k, i === 0 && map.length > 0]); });
+  table.querySelectorAll('tr:not(.xr-groups)').forEach((tr) => [...tr.children].forEach((c, i) => { const m = map[i]; if (!m) return; c.classList.add('xc-' + m[0]); if (m[1]) c.classList.add('xc-start'); }));
+  g.querySelectorAll('th').forEach((th, i) => { if (i > 0) th.classList.add('xc-start'); });
+  return table;
+}
+/* text values in the cost report shown as small status labels */
+function crCell(c, v) {
+  const t = typeof v === 'string' ? v.trim().toUpperCase() : '';
+  if (t && /REMARK/.test(c)) return pill(v.trim(), /NO STOCK/.test(t) ? 'bad' : /STOCK IN/.test(t) ? 'ok' : '');
+  if (t && /ACTION/.test(c)) return pill(v.trim(), /NO ACTION/.test(t) ? '' : /NEED/.test(t) ? 'warn' : 'plum');
+  const out = crVal(c, v);
+  return typeof v === 'number' && v < 0 ? el('span', { class: 'down' }, out) : out;
+}
 function crVal(c, v) {
   if (v == null || v === '') return '–';
   if (CR.pct.includes(c)) return typeof v === 'number' ? fmt.pct(v * 100, 1, false) : v;
@@ -393,7 +410,7 @@ function crTable(rows) {
   const blocks = [['Article', art, 0], ['Fresmart (ZCDC)', CR.fresmart, 1]];
   if (CRV.sak) blocks.push(['Sakidila (VNCS)', CR.sakidila, 2], ['Comparison and action', CR.compare, 3]);
   const comp = [];   // competitor prices have their own page (Competitor prices)
-  const cols = blocks.flatMap(([, cs]) => cs.map((h) => ({ h, name: crName(h), get: (r) => r[h], fmt: (r) => crVal(h, r[h]) })));
+  const cols = blocks.flatMap(([, cs]) => cs.map((h) => ({ h, name: crName(h), get: (r) => r[h], fmt: (r) => crCell(h, r[h]) })));
   const zsp = (r) => r['ZCDC\nS.P'];
   comp.forEach((n) => cols.push(
     { h: n + ' price', name: `${n}\nprice`, comp: 1, get: (r) => compLatest(String(r['Article Code']), n)?.price,
@@ -405,8 +422,8 @@ function crTable(rows) {
   const thead = el('thead', {}, el('tr', { class: 'xr-groups' }, blocks.map(([g, cs, k]) => el('th', { colspan: cs.length, class: 'xr-g' + k }, g))),
     el('tr', {}, cols.map((c, i) => el('th', { class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (num(c) ? 'num' : '') }, c.name))));
   const tbody = el('tbody', {}, rows.map((r) => el('tr', { onclick: () => { SEL.code = String(r['Article Code']); store.set('sel', SEL); render(); } },
-    cols.map((c, i) => { const v = c.get(r); return el('td', { title: typeof v === 'string' ? v.trim() : null, class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (num(c) ? 'num' : '') + (/REMARK/.test(c.h) && /NO STOCK/.test(v || '') ? ' down' : '') }, c.fmt(r)); }))));
-  return el('div', { class: 'xr-wrap' }, el('table', { class: 'xr' }, thead, tbody));
+    cols.map((c, i) => { const v = c.get(r); return el('td', { title: typeof v === 'string' ? v.trim() : null, class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (num(c) ? 'num' : '') }, c.fmt(r)); }))));
+  return el('div', { class: 'xr-wrap' }, xrTint(el('table', { class: 'xr' }, thead, tbody)));
 }
 /* competitor file: long (Article Code, Competitor, Price[, Date]) or wide (Article Code + one price column per competitor) */
 function parseComp(table) {
@@ -573,7 +590,7 @@ function compTable(rows, shown) {
     el('tr', {}, cols.map(([h], i) => el('th', { class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (num(i) ? 'num' : '') }, h))));
   const tbody = el('tbody', {}, rows.map((s) => el('tr', { onclick: () => { SEL.code = s.code; store.set('sel', SEL); go('today'); } },
     cols.map(([, get, f], i) => { const v = get(s); return el('td', { title: typeof v === 'string' ? v : null, class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (num(i) ? 'num' : '') }, f ? f(s) : v); }))));
-  return el('div', { class: 'xr-wrap' }, el('table', { class: 'xr' }, thead, tbody));
+  return el('div', { class: 'xr-wrap' }, xrTint(el('table', { class: 'xr' }, thead, tbody)));
 }
 function compSelection() {
   const out = el('div', { style: 'min-width:0' });
@@ -818,10 +835,10 @@ function monthCard() {
         ...M_.map((m, i) => [m, (x) => show(val(x, basis)[i]), 1]), ['Dec – Mar', (x) => show(d3.sum(val(x, basis))), 1]];
       if (basis === 'new') cols.push(['vs today’s\nprice', (x) => { const a = d3.sum(val(x, 'new')), b = d3.sum(val(x, 'now')); return b ? el('span', { class: a < b ? 'down' : a > b ? 'up' : '' }, fmt.pct((a / b - 1) * 100, 1)) : '–'; }, 1]);
       const groups = [['Article', 4, 0], [`Forecast by month, ${FCV.what === 'units' ? 'units' : 'sales US$'} ${basis === 'now' ? 'at today’s price' : 'at the recommended price'}`, cols.length - 4, 1]];
-      tbl.replaceChildren(el('div', { class: 'xr-wrap' }, el('table', { class: 'xr' },
+      tbl.replaceChildren(el('div', { class: 'xr-wrap' }, xrTint(el('table', { class: 'xr' },
         el('thead', {}, el('tr', { class: 'xr-groups' }, groups.map(([g, n, k]) => el('th', { colspan: n, class: 'xr-g' + k }, g))),
           el('tr', {}, cols.map(([h, , n], i) => el('th', { class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (n ? 'num' : '') }, h)))),
-        el('tbody', {}, rows.map((x) => el('tr', { onclick: () => openSku(x.code) }, cols.map(([, g, n], i) => el('td', { class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (n ? 'num' : '') }, g(x)))))))));
+        el('tbody', {}, rows.map((x) => el('tr', { onclick: () => openSku(x.code) }, cols.map(([, g, n], i) => el('td', { class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (n ? 'num' : '') }, g(x))))))))));
       xrTopScroll(tbl);
     }
     draw();
