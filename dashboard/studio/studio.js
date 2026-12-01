@@ -1145,44 +1145,41 @@ V.final = () => {
   if (PW === undefined) { loadPW().then(() => render()); return [head('Step 8', 'Final price', 'Loading…')]; }
   if (PW) perFix();
   const fd = (d) => d3.utcFormat('%d %b %Y')(utc(d));
-  const all = SKUS.filter((x) => x.shelf && x.price).map(finalRow);
+  const all = SKUS.filter((x) => x.shelf && x.price && FINAL[x.code] != null).map(finalRow);
   const sec = el('section', { class: 'card xr-card pl-card' }), view = xrView(sec), count = el('span', { class: 'count' });
-  const filt = () => all.filter((r) => inSel(r.x, FN) && (!FN.q || r.x.name.toLowerCase().includes(FN.q) || r.x.code.includes(FN.q))
-    && (FN.dir === 'all' || (FN.dir === 'changed' && r.d) || (FN.dir === 'yours' && r.set) || (FN.dir === 'held' && !r.d)));
+  const filt = () => all.filter((r) => inSel(r.x, FN) && (!FN.q || r.x.name.toLowerCase().includes(FN.q) || r.x.code.includes(FN.q)));
   const cols = [
     { h: 'Article', key: 'name', sortv: (r) => r.x.name, f: (r) => artCell(r.x) },
     { h: 'Today', key: 'today', num: 1, sortv: (r) => r.x.price, f: (r) => fmt.kz(r.x.price) },
-    { h: 'Recommended', key: 'rec', num: 1, sortv: (r) => r.x.chg || 0, f: (r) => r.x.chg ? el('span', {}, fmt.kz(r.rec), ' ', chgPill(r.x.chg)) : el('span', { class: 'muted' }, 'hold') },
     { h: 'Final price', key: 'final', num: 1, f: (r) => el('b', {}, fmt.kz(r.final)) },
-    { h: 'Final change', key: 'd', num: 1, f: (r) => chgPill(r.d) },
-    { h: 'Set by', key: 'set', sortv: (r) => r.set ? 1 : 0, f: (r) => r.set ? pill('You, in the simulator', 'plum') : el('span', { class: 'muted' }, 'Recommended') },
+    { h: 'Change', key: 'd', num: 1, f: (r) => r.d ? chgPill(r.d) : pill('Current price') },
     { h: 'Units in period', key: 'units', num: 1, f: (r) => r.d ? fmt.pct(r.units) : '–' },
     { h: 'Margin now → final', key: 'm', num: 1, f: (r) => r.x.m_now == null || r.m == null ? '–' : r.d ? `${r.x.m_now.toFixed(1)}% → ${r.m.toFixed(1)}%` : `${r.x.m_now.toFixed(1)}%` },
     { h: 'Gain, likely', key: 'pg', num: 1, f: (r) => Math.abs(r.pg) >= 0.5 ? el('b', { class: r.pg >= 0 ? 'up' : 'down' }, fmt.usdSigned(r.pg)) : '–' },
     { h: 'Gain, cautious', key: 'pgc', num: 1, f: (r) => Math.abs(r.pgc) >= 0.5 ? fmt.usdSigned(r.pgc) : '–' },
-    { h: '', key: 'undo', f: (r) => r.set ? el('button', { class: 'linkbtn', onclick: (e) => { e.stopPropagation(); delete FINAL[r.x.code]; finalSave(); flowChanged('final'); render(); } }, 'Back to recommended') : '' }];
+    { h: '', key: 'undo', f: (r) => r.set ? el('button', { class: 'linkbtn', onclick: (e) => { e.stopPropagation(); delete FINAL[r.x.code]; finalSave(); flowChanged('final'); render(); } }, 'Remove') : '' }];
   const table = dataTable({ cols, rows: filt(), sort: { k: 'pg', dir: -1 }, onRow: (r) => openSku(r.x.code), pageSize: 100 });
   const refresh = () => { const rs = filt(); table.update(rs); count.textContent = `${fmt.n(rs.length)} articles · gain ${fmt.usdSigned(d3.sum(rs, (r) => r.pg))} in the period`; };
-  const chip = (val, label, n) => { const b = el('button', { class: 'chip', 'aria-pressed': String(FN.dir === val), onclick: () => { FN.dir = val; b.parentElement.querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', 'false')); b.setAttribute('aria-pressed', 'true'); refresh(); } }, label, el('span', { class: 'n' }, fmt.n(n))); return b; };
   const hier = el('div', {}); const drawHier = () => hier.replaceChildren(hierFilter(FN, () => { drawHier(); refresh(); })); drawHier();
   const ch = all.filter((r) => r.d), yours = all.filter((r) => r.set), rev = d3.sum(all, (r) => r.x.rev || 0);
-  const basket = rev ? d3.sum(all, (r) => (r.x.rev || 0) * r.d) / rev : 0, recG = d3.sum(all, (r) => r.set ? (PW ? perVals(r.x.code).pg : r.x.gain || 0) : r.pg);
+  const basket = rev ? d3.sum(all, (r) => (r.x.rev || 0) * r.d) / rev : 0;
   const exportBtn = el('button', { class: 'btn', onclick: () => csvDownload('fresmart_final_prices.csv', [['Code', (r) => r.x.code], ['Article', (r) => r.x.name], ['MainGroup', (r) => r.x.group], ['SubGroup', (r) => r.x.sub], ['ShortDesc', (r) => r.x.sd], ['Role', (r) => r.x.role || ''],
-    ['Shelf price today Kz', (r) => r.x.price], ['Recommended price Kz', (r) => r.rec], ['Final price Kz', (r) => Math.round(r.final * 100) / 100], ['Final change %', (r) => (+r.d).toFixed(2)], ['Set by', (r) => r.set ? 'Simulator' : 'Recommended'],
+    ['Shelf price today Kz', (r) => r.x.price], ['Final price Kz', (r) => Math.round(r.final * 100) / 100], ['Change %', (r) => (+r.d).toFixed(2)],
     ['Period start', () => PER.from], ['Period end', () => PER.to], ['Units change in period %', (r) => r.d ? r.units.toFixed(1) : 0], ['GP gain in period USD', (r) => Math.round(r.pg)], ['GP gain in period cautious USD', (r) => Math.round(r.pgc)]], filt()) }, '↓ CSV');
   later(refresh);
   view.apply();
-  sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Final prices'), el('p', { class: 'sub' }, 'The recommended price for every article, or the price you set in the Price simulator. Click a row for the article.')), view.btns),
-    hier, el('div', { class: 'chips' }, chip('changed', 'Price changes', ch.length), chip('yours', 'Set by you', yours.length), chip('held', 'Held', all.length - ch.length), chip('all', 'All', all.length)),
+  sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Final prices'), el('p', { class: 'sub' }, 'Only the prices you set and kept in the Price simulator. Click a row for the article.')), view.btns),
+    hier,
     el('div', { class: 'toolbar' }, el('input', { class: 'inp grow', type: 'search', placeholder: 'Search name or code', value: FN.q, oninput: (e) => { FN.q = e.target.value.trim().toLowerCase(); refresh(); } }), count), table);
-  return [head('Step 8', 'Final price', `The prices to put on the shelf: the recommended price, with the changes you set in the Price simulator. Period ${PW ? `${fd(PER.from)} – ${fd(PER.to)}` : '52 weeks'}.`, exportBtn,
-      yours.length ? el('button', { class: 'btn', onclick: () => { if (confirm(`Put all ${yours.length} articles you set back to the recommended price?`)) { Object.keys(FINAL).forEach((k) => delete FINAL[k]); finalSave(); flowChanged('final'); render(); } } }, 'All back to recommended') : null),
-    el('div', { class: 'kpis' }, kpi('Price changes', fmt.n(ch.length), `${fmt.n(ch.filter((r) => r.d > 0).length)} up, ${fmt.n(ch.filter((r) => r.d < 0).length)} down · ${fmt.n(yours.length)} set by you`),
-      kpi('Gain, likely', fmt.usdSigned(d3.sum(all, (r) => r.pg)), `recommended only: ${fmt.usdSigned(recG)}`, d3.sum(all, (r) => r.pg) >= 0 ? 'up' : 'down'),
+  return [head('Step 8', 'Final price', `The prices you set and kept in the Price simulator (Set as final price). Period ${PW ? `${fd(PER.from)} – ${fd(PER.to)}` : '52 weeks'}.`, exportBtn,
+      yours.length ? el('button', { class: 'btn', onclick: () => { if (confirm(`Remove all ${yours.length} final prices?`)) { Object.keys(FINAL).forEach((k) => delete FINAL[k]); finalSave(); flowChanged('final'); render(); } } }, 'Remove all') : null),
+    !all.length ? el('div', { class: 'banner info' }, 'No final price yet. In the Price simulator, choose a price and press Set as final price; it shows here.') : null,
+    !all.length ? null : el('div', { class: 'kpis' }, kpi('Final prices', fmt.n(all.length), `${fmt.n(ch.filter((r) => r.d > 0).length)} up, ${fmt.n(ch.filter((r) => r.d < 0).length)} down, ${fmt.n(all.length - ch.length)} at the current price`),
+      kpi('Gain, likely', fmt.usdSigned(d3.sum(all, (r) => r.pg)), 'gross profit in the period', d3.sum(all, (r) => r.pg) >= 0 ? 'up' : 'down'),
       kpi('Gain, cautious', fmt.usdSigned(d3.sum(all, (r) => r.pgc)), 'customers react more strongly'),
-      kpi('Basket', fmt.pct(basket, 2), 'average price change, weighted by sales')),
-    sec,
-    el('p', { class: 'note' }, 'Prices you set in the simulator use that article’s own price sensitivity and are not rounded to a price ending; recommended prices come from the optimiser (rounded, with brand switching).')];
+      kpi('Basket', fmt.pct(basket, 2), 'average price change of these articles, weighted by sales')),
+    all.length ? sec : null,
+    el('p', { class: 'note' }, 'Gains use each article’s own price sensitivity over the period locked on Recommended price. Prices are not rounded to a price ending.')];
 };
 V.rollout = () => {
   const ctrl = M.store_list.filter((s) => s.Role.startsWith('Control')); const chg = M.store_list.filter((s) => !s.Role.startsWith('Control'));
