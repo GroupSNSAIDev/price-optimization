@@ -1437,11 +1437,7 @@ boot().then(() => Promise.all(['meta', 'skus', 'weekly', 'flags'].map((n) => get
     SKUS = skus.rows.map((row) => Object.fromEntries(skus.columns.map((c, i) => [c, row[i]])));
     SKUS.forEach((s) => { s.code = String(s.code); s.chg = s.chg || 0; });
     BY_CODE = new Map(SKUS.map((s) => [s.code, s]));
-    $('#asof').textContent = M.as_of;
     if (M.selection) $('.brand-sub').textContent = M.selection.label;
-    const fail = M.checks.filter((c) => c.Result === 'FAIL').length;
-    $('#side-status').className = 'status' + (fail || M.plan.fails ? ' bad' : '');
-    $('#side-status').lastChild.textContent = fail ? `${fail} checks failing` : M.plan.fails ? `${M.plan.fails} rule failures` : 'Plan checked · ready for review';
     const art = new URLSearchParams(location.search).get('article'); const sa = art && BY_CODE.get(art);   // ?article=<code> selects it on Today's price / elasticity
     if (sa) Object.assign(SEL, { group: sa.group, sub: sa.sub, sd: sa.sd, code: sa.code });
     buildNav(); render();
