@@ -1039,7 +1039,7 @@ function groupSim() {
     if (!arts.length) { body.replaceChildren(el('div', { class: 'banner warn' }, 'No article on the shelf with a price effect in this selection.')); return; }
     const dOf = (x) => GS.over[x.code] != null ? GS.over[x.code] : GS.d;
     const rows = arts.map((x) => { const f = perShare(x.code), d = dOf(x), p = simulate(x, d / 100), r = simulate(x, (x.chg || 0) / 100);
-      return { x, d, p, r, f, gain: p.gain * f, gainS: p.gainS * f, u0: x.units * f, u1: p.units * f, rgain: r.gain * f, ru1: r.units * f }; });
+      return { x, d, p, r, f, gain: p.gain * f, gainS: p.gainS * f, gainO: p.gainO * f, gp: p.gp * f, u0: x.units * f, u1: p.units * f, rgain: r.gain * f, ru1: r.units * f }; });
     // the best single change for the whole selection (likely gain in the period), inside -15..+15
     const best = d3.range(-15, 16).map((d) => [d, d3.sum(arts, (x) => simulate(x, d / 100).gain * perShare(x.code))]).sort((a, b) => b[1] - a[1])[0];
     const tot = (k) => d3.sum(rows, (r) => r[k]), u0 = tot('u0');
@@ -1064,9 +1064,12 @@ function groupSim() {
       { h: 'Today', key: 'today', num: 1, sortv: (r) => r.x.price, f: (r) => fmt.kz(r.x.price) },
       { h: 'Your change %', key: 'd', num: 1, f: inp },
       { h: 'Your price', key: 'yp', num: 1, sortv: (r) => r.p.shelf, f: (r) => r.d ? el('b', {}, fmt.kz(r.p.shelf)) : fmt.kz(r.x.price) },
-      { h: 'Units', key: 'up', num: 1, sortv: (r) => r.p.unitsPct, f: (r) => r.d ? fmt.pct(r.p.unitsPct) : '–' },
+      { h: 'Units in period', key: 'u1', num: 1, f: (r) => `${fmt.n(r.u1)} (${fmt.pct(r.p.unitsPct)})` },
       { h: 'Margin now → yours', key: 'm', num: 1, sortv: (r) => r.p.margin, f: (r) => `${fmt.pct(r.x.m_now, 1, false)} → ${fmt.pct(r.p.margin, 1, false)}` },
-      { h: 'Gain in period', key: 'gain', num: 1, f: (r) => el('span', { class: r.gain >= 0 ? 'up' : 'down' }, fmt.usdSigned(r.gain)) },
+      { h: 'Gross profit in period', key: 'gp', num: 1, f: (r) => fmt.usd(r.gp) },
+      { h: 'Gain, likely', key: 'gain', num: 1, f: (r) => el('b', { class: r.gain >= 0 ? 'up' : 'down' }, fmt.usdSigned(r.gain)) },
+      { h: 'Gain, cautious', key: 'gainS', num: 1, f: (r) => fmt.usdSigned(r.gainS) },
+      { h: 'Gain, optimistic', key: 'gainO', num: 1, f: (r) => fmt.usdSigned(r.gainO) },
       { h: 'Best recommended', key: 'rec', num: 1, sortv: (r) => r.x.chg || 0, f: (r) => r.x.chg ? el('span', {}, el('b', {}, fmt.kz(r.x.new_price)), ' ', chgPill(r.x.chg)) : el('span', { class: 'muted' }, 'hold') },
       { h: 'Recommended gain', key: 'rgain', num: 1, f: (r) => r.x.chg ? fmt.usdSigned(r.rgain) : '–' }];
     const table = dataTable({ cols, rows, sort: { k: 'gain', dir: -1 }, onRow: (r) => openSku(r.x.code) });
