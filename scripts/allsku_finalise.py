@@ -196,6 +196,13 @@ def main():
             new.append(cur); note.append(""); continue
         p = R.round_shelf(cur, dpc)
         d = p / cur - 1
+        fl = r.get("Floor_Min_Chg", np.nan)
+        if fl == fl and fl > 0:                                            # Sakidila +5% floor: at least the first price ending above it
+            step = 10 if cur * (1 + fl) < 10000 else 100
+            pf = float(np.ceil((cur * (1 + fl) + 0.01) / step) * step - 0.01)
+            if dpc / 100 <= np.ceil(fl * 100 - 1e-6) / 100 + 1e-6 or p < pf:   # the optimiser chose the floor itself
+                new.append(pf); note.append("Sakidila +5% floor"); continue
+            new.append(p); note.append("above the Sakidila +5% floor"); continue
         cap = 0.15 if r.ABC != "A" else 0.10
         rise_cap = (LOW_RISE if r.Confidence == "Low" else MAX_RISE) + 0.005
         while d > rise_cap:                                                # rounding must not break the rise limit
@@ -254,6 +261,9 @@ def main():
     rules["R16 supply at risk: no cut"] = np.where((fr < 0) & op.Supply_Risk.fillna(False), "FAIL", "PASS")
     rules["R19 not on shelf: no change"] = np.where((fr != 0) & ~op.in_scope.fillna(False), "FAIL", "PASS")
     rules["R4/R5/R15 ladders, order, price lines"] = "not checked (needs pack data: short description phase)"
+    # a rise to the Sakidila +5% floor is a business rule: a limit it breaks is flagged for review, not failed
+    sak = (op.Rounding_Note.fillna("") == "Sakidila +5% floor").to_numpy()
+    rules.loc[sak] = rules.loc[sak].replace("FAIL", "FLAG")
     op["Rule_FAILs"] = (rules == "FAIL").sum(axis=1)
     op["Rule_FLAGs"] = (rules == "FLAG").sum(axis=1)
     basket = (op["Final_Change_%"].fillna(0) * op.Revenue_USD.fillna(0)).sum() / op.Revenue_USD.fillna(0).sum()

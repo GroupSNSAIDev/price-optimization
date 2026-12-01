@@ -187,16 +187,18 @@ else:
 def _():
     import allsku_optimise as O
     fr = pl["Final_Change_%"].fillna(0)
+    floor = pl.Rounding_Note.fillna("").eq("Sakidila +5% floor")           # business rule: rise to Sakidila +5%, outside the limits
+    frx = fr.where(~floor, 0)                                               # the limits below apply to the other prices
     valid = (pl.Base_52w > 0) & (pl.P > 0) & (pl.C > 0) & pl[["Rise", "Cut", "Elasticity"]].notna().all(axis=1)
-    sub = pl[valid].assign(r=fr[valid] > 0).groupby("SubGroup").agg(n=("r", "size"), r=("r", "sum"))
+    sub = pl[valid].assign(r=frx[valid] > 0).groupby("SubGroup").agg(n=("r", "size"), r=("r", "sum"))
     w = pl.Revenue_USD.fillna(0)
     basket = float((fr * w).sum() / w.sum())
     checks = {
         "0 rule FAILs": int(pl.Rule_FAILs.sum()) == 0,
-        "rise <= 8% (+0.5 rounding, unless no ending fits)": ((fr <= 8.5) | ((fr > 8.5) & (pl.Rounding_Note.fillna("") == "no ending under the limit"))).all(),
-        "Low confidence rise <= 5% (+0.5)": fr[pl.Confidence == "Low"].max() <= 5.5,
+        "rise <= 8% (+0.5 rounding, unless no ending fits)": ((frx <= 8.5) | ((frx > 8.5) & (pl.Rounding_Note.fillna("") == "no ending under the limit"))).all(),
+        "Low confidence rise <= 5% (+0.5)": frx[pl.Confidence == "Low"].max() <= 5.5,
         "not on shelf: unchanged": (fr[~pl.in_scope.fillna(False).astype(bool)] == 0).all(),
-        "no rise after a >= 15% rise in 26 weeks": not ((fr > 0) & (pl["Repriced_26w_%"] >= 15)).any(),
+        "no rise after a >= 15% rise in 26 weeks": not ((frx > 0) & (pl["Repriced_26w_%"] >= 15)).any(),
         "no cut on supply risk": not ((fr < 0) & pl.Supply_Risk.fillna(False).astype(bool)).any(),
         "no cut below cost": not ((fr < 0) & (pl.P * (1 + fr / 100) < pl.C)).any(),
         "basket <= 1.8%": basket <= 1.8,

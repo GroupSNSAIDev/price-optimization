@@ -111,6 +111,16 @@ def inputs(forecast=None):
     base = bl.groupby("Code").Pred.sum().rename("Base_52w")
     d = d.join(base)
     d["Base_52w"] = d.Base_52w.fillna(0)
+    # imported KVIs (scripts/import_kvi_cost_floor.py): new-stock cost, and the Sakidila +5% floor as a minimum change
+    cf_path = CL / "cost_floor.parquet"
+    d["Floor_Min_Chg"] = np.nan
+    if cf_path.exists():
+        cf = pd.read_parquet(cf_path).assign(Code=lambda x: x.Code.astype(str)).set_index("Code")
+        cf = cf[cf.index.isin(d.index)]
+        nc = cf.New_Cost_KZ.dropna()
+        d.loc[nc.index, "C_Sales"] = d.loc[nc.index, "C"]
+        d.loc[nc.index, "C"] = nc
+        d.loc[cf.index, "Floor_Min_Chg"] = cf.Floor_Min_Chg
     return d, bl
 
 
@@ -125,6 +135,8 @@ def allowed_moves(d, kvi_hold=True, vol_cap=None):
     sub_margin = d.groupby("SubGroup").apply(lambda g: ((g.P - g.C) * g.Base_52w).sum() / max((g.P * g.Base_52w).sum(), 1e-9))
     for code, r in d.iterrows():
         reason = ""
+        fl = r.get("Floor_Min_Chg", np.nan)
+        floor_up = fl == fl and fl > 0 and r.in_scope                      # below Sakidila +5%: at least the floor (business rule)
         if not r.in_scope:
             reason = "not on shelf / no stock"
         elif not (r.P > 0) or not (r.C > 0) or r.Base_52w <= 0:
@@ -132,7 +144,7 @@ def allowed_moves(d, kvi_hold=True, vol_cap=None):
         elif kvi_hold and r.Insight == "Everyday KVI":
             reason = "Everyday KVI: held (demo rule)"
         if reason:
-            out[code], why[code] = [0.0], reason
+            out[code], why[code] = ([float(np.ceil(fl * 100 - 1e-6) / 100)], "Sakidila +5% floor") if floor_up else ([0.0], reason)
             continue
         up = min(MAX_RISE, r.Range_Up if r.Range_Up == r.Range_Up else 0.05)
         dn = min(MAX_STEP, r.Range_Down if r.Range_Down == r.Range_Down else 0.05)
@@ -146,6 +158,12 @@ def allowed_moves(d, kvi_hold=True, vol_cap=None):
         if r["Repriced_26w_%"] >= REPRICED_PCT:
             g = [x for x in g if x <= 0]
         g = [x for x in g if r.P * (1 + x) >= r.C or x >= 0]                    # never cut below unit cost
+        if fl == fl:                                                       # never below the Sakidila +5% floor
+            g = [x for x in g if x >= fl - 1e-9]
+            if floor_up:
+                g = sorted({float(np.ceil(fl * 100 - 1e-6) / 100), *g})
+                why[code] = "Sakidila +5% floor"
+            g = g or [0.0]
         # thin tail: rules only (cost pass-through back toward the SubGroup margin)
         if r.Confidence == "Low" and r.ABC == "C":
             target = sub_margin.get(r.SubGroup, 0.12)
@@ -319,6 +337,11 @@ def finalise(d, dd, allowed, caps_by_code):
                     v = t
                     break
         dd.loc[G.codes] = v
+    # Sakidila +5% floor is a business rule: the rise to the floor stays, whatever the optimiser and the trim decided
+    if "Floor_Min_Chg" in d:
+        fl = d.Floor_Min_Chg[(d.Floor_Min_Chg > 0) & d.in_scope.fillna(False).astype(bool)]
+        fl = fl[fl.index.isin(dd.index)]
+        dd.loc[fl.index] = np.maximum(dd.loc[fl.index].fillna(0), np.ceil(fl * 100 - 1e-6) / 100)
     return dd
 
 
