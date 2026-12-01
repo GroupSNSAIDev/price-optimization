@@ -955,7 +955,7 @@ V.prices = () => {
   return [head('Step 6', 'Recommended price', 'Today’s shelf price and the recommended price for every active article, with its expected effect. Click a row for the full detail.', planSeg, exportBtn),
     PL.plan === 'custom' ? el('div', { class: 'banner info' }, `Showing your plan from the Forecast & target page: ${fmt.n(FC.result.rises)} rises, gain ${fmt.usd(FC.result.gain)} a year. It is built from each article’s own sales, without brand switching or price endings.`) : null,
     periodCard(all, days),
-    el('section', { class: 'card' }, hier, dirChips,
+    PW && !PER.locked ? null : el('section', { class: 'card' }, hier, dirChips,
       el('div', { class: 'toolbar' }, el('input', { class: 'inp grow', type: 'search', placeholder: 'Search name or code', value: PL.q, oninput: (e) => { PL.q = e.target.value.trim().toLowerCase(); refresh(); } }),
         sel('wave', 'All waves', PL.plan === 'custom' ? ['Your plan', 'Hold'] : ['Wave 1', 'Review then Wave 1', 'Test', 'Hold'].concat(M.selection ? ['Re-price'] : [])),
         M.selection ? sel('role', 'All roles', ['KVI', 'Fast mover', 'Medium mover']) : null, sel('conf', 'Any confidence', ['High', 'Medium', 'Low']), count),
@@ -965,18 +965,16 @@ V.prices = () => {
 function periodCard(all, days) {
   if (!PW) return el('div', { class: 'banner warn' }, 'No weekly plan data (run scripts/build_studio_data.py): gains are for 52 weeks.');
   const [lo, hi] = perBounds();
-  const set = (from, to) => { PER.from = from; PER.to = to; store.set('period', PER); render(); };
-  const date = (key, label) => el('label', { class: 'field' }, label, el('input', { class: 'inp', type: 'date', min: iso(lo), max: iso(hi), value: PER[key],
+  const date = (key, label) => el('label', { class: 'field' }, label, el('input', { class: 'inp', type: 'date', min: iso(lo), max: iso(hi), value: PER[key], disabled: PER.locked || null,
     onchange: (e) => { if (!e.target.value) return; PER[key] = e.target.value; if (utc(PER.to) < utc(PER.from)) PER[key === 'from' ? 'to' : 'from'] = e.target.value; store.set('period', PER); render(); } }));
-  const add = (d, n) => iso(new Date(utc(d).getTime() + n * dayMs));
-  const preset = (label, from, to) => el('button', { class: 'chip', 'aria-pressed': String(PER.from === from && PER.to === to), onclick: () => set(from, to) }, label);
   const ch = all.filter((r) => r.chg), g = d3.sum(all, (r) => r.pg), gc = d3.sum(all, (r) => r.pgc), un = d3.sum(ch, (r) => r.pun), u1 = d3.sum(ch, (r) => r.pu1);
   const fd = (d) => d3.utcFormat('%d %b %Y')(utc(d));
   return el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Period'),
       el('p', { class: 'sub' }, `Choose when the new prices start and end. Gains and units below are for these dates (forecast from ${fd(iso(lo))} to ${fd(iso(hi))}).`))),
     el('div', { class: 'form-grid' }, date('from', 'Start date'), date('to', 'End date')),
-    el('div', { class: 'chips' }, preset('4 weeks', PER.from, add(PER.from, 27)), preset('13 weeks', PER.from, add(PER.from, 90)), preset('To 31 Mar 2027', PER.from, iso(utc('2027-03-31') > hi ? hi : utc('2027-03-31'))),
-      preset('Full 52 weeks', iso(lo), iso(hi))),
+    el('div', { class: 'toolbar' }, PER.locked
+        ? [el('span', { class: 'flow-ok' }, `🔒 Period locked: ${fd(PER.from)} – ${fd(PER.to)}`), el('button', { class: 'btn', onclick: () => { PER.locked = false; store.set('period', PER); flowChanged('prices'); render(); } }, 'Change period')]
+        : [el('button', { class: 'btn primary', onclick: () => { PER.locked = true; store.set('period', PER); render(); } }, '🔒 Lock and confirm period'), el('span', { class: 'note' }, 'The recommended prices appear once the period is locked.')]),
     el('div', { class: 'kpis' }, kpi('Period', `${fmt.n(days)} days`, `${fd(PER.from)} – ${fd(PER.to)}`), kpi('Gain, likely', fmt.usd(g), 'gross profit, all articles shown'),
       kpi('Gain, cautious', fmt.usd(gc), 'customers react 1.5x'), kpi('Units of changed articles', un ? fmt.pct((u1 / un - 1) * 100) : '–', 'in the period, at the new price')));
 }
@@ -1192,6 +1190,7 @@ function flowSave() { store.set('flow', DONE); buildNav(); }
 function flowChanged(id) { if (id === 'forecast') FC.stale = true; if (!DONE.includes(id)) return; DONE = DONE.filter((d) => FLOW.indexOf(d) < FLOW.indexOf(id)); flowSave(); }
 const TARGET_LOCKED = true;   // Target and limits locked for now: the plan is the official optimiser run
 const FLOW_NEED = {
+  prices: () => PW && !PER.locked ? 'Lock and confirm the period first (start and end date).' : '',
   forecast: () => TARGET_LOCKED ? '' : !FC.result ? 'Build your plan first: choose the forecast, set the target and press Build my plan.' : FC.stale ? 'You changed the forecast or a limit: press Build my plan again first.' : '',
 };
 function confirmStep(id) { const need = FLOW_NEED[id] && FLOW_NEED[id](); if (need) { NOTICE = need; render(); return; }
