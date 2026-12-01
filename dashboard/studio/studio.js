@@ -173,6 +173,37 @@ function simulate(s, d) {
 }
 
 // ---------------------------------------------------------------- drawer
+/* why this price: our price against Sakidila (wholesale) and the competitors, in our selling unit */
+function whyPrice(s) {
+  const box = el('div', {}, el('div', { class: 'section-t' }, 'Why this price: Sakidila and competitors'));
+  const rec = s.chg ? s.new_price : s.price, rows = el('dl', { class: 'kv' }), notes = el('div', { style: 'display:grid;gap:8px;margin-top:8px' });
+  box.append(rows, notes);
+  const line = (k, v, cls) => rows.append(el('dt', {}, k), el('dd', { class: cls || '' }, v));
+  line('Fresmart today → recommended', `${fmt.kz(s.price)} → ${fmt.kz(rec)}`);
+  loadCR().then((cr) => {
+    const r = cr && cr.by.get(s.code);
+    const vs = r && r['VNCS\nS.P'], zs = r && r['ZCDC\nS.P'];
+    if (vs && zs && s.price) {
+      const sak = s.price * vs / zs, floor = sak * 1.05, imp = s.role === 'KVI' && s.imp && s.imp !== 'Local';
+      line('Sakidila (wholesale) price', fmt.kz(sak));
+      line('Sakidila + 5% (minimum)', fmt.kz(floor));
+      line('Recommended vs Sakidila', fmt.pct((rec / sak - 1) * 100, 1), rec >= floor - 0.5 ? 'up' : 'down');
+      notes.append(el('p', { class: 'note' }, imp ? (rec >= floor - 0.5 ? `Imported KVI: the price must be at least Sakidila + 5%; the recommendation respects it.` : `Imported KVI below Sakidila + 5%: check this price.`)
+        : `Sakidila + 5% is applied to imported KVIs; for this article it is shown for information.` + ` From ${cr.source} (${cr.file_date}), in our selling unit.`));
+    } else line('Sakidila (wholesale) price', 'not in the import cost report');
+    if (COMP) {
+      const cs = compNames().map((n) => [n, compLatest(s.code, n)]).filter(([, c]) => c).sort((a, b) => a[1].price - b[1].price);
+      if (cs.length) {
+        const low = cs[0][1].price;
+        line('Lowest competitor', `${fmt.kz(low)} (${cs[0][0]})`);
+        line('Recommended vs lowest competitor', fmt.pct((rec / low - 1) * 100, 1), rec > low ? 'down' : 'up');
+        notes.append(el('div', { class: 'kpis' }, cs.map(([n, c]) => kpi(n, fmt.kz(c.price), `${fmt.pct((rec / c.price - 1) * 100, 1)} our recommended vs them${c.note ? ' · ' + c.note : ''}`, c.price < rec ? 'down' : ''))),
+          el('p', { class: 'note' }, `Competitor prices: ${COMP.file}, benchmark of ${COMP.at}. Red = the competitor is cheaper than our recommended price.`));
+      } else line('Competitors', 'no price in the uploaded competitor file');
+    } else line('Competitors', 'upload the competitor file on Competitor prices (step 3)');
+  });
+  return box;
+}
 function openSku(code) {
   const s = BY_CODE.get(code); if (!s) return;
   $('#dr-code').replaceChildren(pathEl(s, s.code));
@@ -183,6 +214,7 @@ function openSku(code) {
   body.append(el('div', {}, el('div', { class: 'section-t' }, 'Shelf price'),
     el('div', { class: 'price-move' }, s.chg ? el('span', { class: 'from' }, fmt.kz(s.price)) : null, el('span', { class: 'to' }, fmt.kz(s.chg ? s.new_price : s.price)), s.chg ? chgPill(s.chg) : null)));
   body.append(el('div', { class: 'reason' }, s.reason || 'No change recommended.'));
+  body.append(whyPrice(s));
   body.append(el('dl', { class: 'kv' },
     el('dt', {}, 'Gross-profit gain, 52 weeks'), el('dd', { class: s.gain > 0 ? 'up' : '' }, fmt.usdSigned(s.gain)),
     el('dt', {}, 'Cautious case'), el('dd', {}, fmt.usdSigned(s.gain_c)),
@@ -924,6 +956,8 @@ V.prices = () => {
   if (PW === undefined) { loadPW().then(() => render()); return [head('Step 6', 'Recommended price', 'Loading…')]; }
   if (PW) perFix();
   if (PL.plan === 'custom' && !FC.result) PL.plan = 'official';
+  PL.wave = ''; PL.conf = '';   // no wave / confidence filter on this page
+  const plSec = el('section', { class: 'card xr-card pl-card' }), plView = xrView(plSec);
   const all = planRows().map((r) => Object.assign({}, r, PW ? perVals(r.code) : { pg: r.gain, pgc: r.gain_c, pun: 0, pu1: 0 }));
   const days = PW ? Math.round((utc(PER.to) - utc(PER.from)) / dayMs) + 1 : 364;
   const count = el('span', { class: 'count' });
@@ -935,8 +969,7 @@ V.prices = () => {
     { h: 'Change', key: 'chg', num: 1, f: (r) => chgPill(r.chg) }, { h: 'Units in period', key: 'pu1', num: 1, f: (r) => r.chg && r.pun ? fmt.pct((r.pu1 / r.pun - 1) * 100) : '–' },
     { h: 'Margin now → new', key: 'm_now', num: 1, f: (r) => r.m_now == null ? '–' : r.chg ? `${r.m_now.toFixed(1)}% → ${r.m_new.toFixed(1)}%` : `${r.m_now.toFixed(1)}%` },
     { h: 'Gain in period', key: 'pg', num: 1, f: (r) => Math.abs(r.pg) >= 0.5 ? fmt.usdSigned(r.pg) : '–' },
-    { h: 'Confidence', key: 'conf', f: (r) => pill(r.conf || '–', r.conf === 'High' ? 'ok' : r.conf === 'Low' ? 'warn' : '') },
-    { h: 'Wave', key: 'wave', f: (r) => el('span', { class: 'muted', style: 'white-space:nowrap' }, r.wave) }];
+  ];
   const table = dataTable({ cols, rows: filt(), sort: { k: 'pg', dir: -1 }, onRow: (r) => openSku(r.code), pageSize: 100 });
   const refresh = () => { const rs = filt(); table.update(rs); count.textContent = `${fmt.n(rs.length)} articles · their gain ${fmt.usd(d3.sum(rs, (r) => r.pg))} in the period`; };
   const chip = (key, val, label, n) => { const b = el('button', { class: 'chip', 'aria-pressed': String(PL[key] === val), onclick: () => { PL[key] = val; b.parentElement.querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', 'false')); b.setAttribute('aria-pressed', 'true'); refresh(); } }, label, n != null ? el('span', { class: 'n' }, fmt.n(n)) : null); return b; };
@@ -955,11 +988,10 @@ V.prices = () => {
   return [head('Step 6', 'Recommended price', 'Today’s shelf price and the recommended price for every active article, with its expected effect. Click a row for the full detail.', planSeg, exportBtn),
     PL.plan === 'custom' ? el('div', { class: 'banner info' }, `Showing your plan from the Forecast & target page: ${fmt.n(FC.result.rises)} rises, gain ${fmt.usd(FC.result.gain)} a year. It is built from each article’s own sales, without brand switching or price endings.`) : null,
     periodCard(all, days),
-    PW && !PER.locked ? null : el('section', { class: 'card' }, hier, dirChips,
+    PW && !PER.locked ? null : (plView.apply(), plSec.append(hier, dirChips,
       el('div', { class: 'toolbar' }, el('input', { class: 'inp grow', type: 'search', placeholder: 'Search name or code', value: PL.q, oninput: (e) => { PL.q = e.target.value.trim().toLowerCase(); refresh(); } }),
-        sel('wave', 'All waves', PL.plan === 'custom' ? ['Your plan', 'Hold'] : ['Wave 1', 'Review then Wave 1', 'Test', 'Hold'].concat(M.selection ? ['Re-price'] : [])),
-        M.selection ? sel('role', 'All roles', ['KVI', 'Fast mover', 'Medium mover']) : null, sel('conf', 'Any confidence', ['High', 'Medium', 'Low']), count),
-      table)];
+        M.selection ? sel('role', 'All roles', ['KVI', 'Fast mover', 'Medium mover']) : null, count, plView.btns),
+      table), plSec)];
 };
 
 function periodCard(all, days) {
