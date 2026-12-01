@@ -747,6 +747,47 @@ function parseForecast(text) {
     if (!code || isNaN(u)) { bad++; return; } out.set(code, (out.get(code) || 0) + u); });
   return { map: out, weekly: wi >= 0, rows: lines.length - 1, bad };
 }
+// monthly forecast to March, every article shown (data/forecast_month.json)
+let FCM;
+const FCV = store.get('fcview', { what: 'units', basis: 'now' });
+function loadFCM() { return FCM !== undefined ? Promise.resolve(FCM) : getJSON('data/forecast_month.json').then((j) => { FCM = j; return j; }).catch(() => { FCM = null; return null; }); }
+function monthCard() {
+  const sec = el('section', { class: 'card xr-card' }), box = el('div', {});
+  loadFCM().then((f) => {
+    if (!f) { sec.append(el('p', { class: 'note' }, 'No monthly forecast in the data (run scripts/build_studio_data.py).')); return; }
+    const view = xrView(sec), bar = el('div', { class: 'xr-bar' }), tbl = el('div', {}), kp = el('div', { class: 'kpis' });
+    const rows = SKUS.filter((x) => inSel(x) && f.skus[x.code]).sort((a, b) => b.rev - a.rev);
+    const missing = SKUS.filter((x) => inSel(x) && !f.skus[x.code]).length;
+    const seg = (key, opts) => el('div', { class: 'seg' }, opts.map(([k, label]) => el('button', { 'aria-pressed': String(FCV[key] === k), onclick: () => { FCV[key] = k; store.set('fcview', FCV); draw(); } }, label)));
+    const val = (x, basis) => { const d = f.skus[x.code]; return FCV.what === 'units' ? d[basis] : d[basis === 'now' ? 'rev_now' : 'rev_new']; };
+    const show = (v) => FCV.what === 'units' ? fmt.n(v, 0) : fmt.usd(v);
+    function draw() {
+      const basis = FCV.basis, M_ = f.months;
+      const tot = M_.map((_, i) => d3.sum(rows, (x) => val(x, basis)[i]));
+      kp.replaceChildren(...M_.map((m, i) => kpi(m, FCV.what === 'units' ? fmt.n(tot[i], 0) : fmt.usd(tot[i]), FCV.what === 'units' ? 'units, all articles shown' : 'sales with IVA')),
+        kpi('Dec – Mar', FCV.what === 'units' ? fmt.n(d3.sum(tot), 0) : fmt.usd(d3.sum(tot)), basis === 'now' ? 'at today’s price' : 'at the recommended price'));
+      bar.replaceChildren(el('div', { class: 'xr-top' }, el('div', { class: 'chips' }, seg('what', [['units', 'Units'], ['sales', 'Sales US$']]), seg('basis', [['now', 'At today’s price'], ['new', 'At the recommended price']])),
+        el('div', { class: 'xr-view' }, el('button', { class: 'btn', onclick: () => csvDownload('forecast_by_month.csv', [['Article Code', 'code'], ['Article', 'name'], ['Role', (x) => x.role || ''], ['Unit', (x) => f.skus[x.code].uom],
+          ...M_.map((m, i) => [`${m} units (today's price)`, (x) => f.skus[x.code].now[i]]), ...M_.map((m, i) => [`${m} units (recommended price)`, (x) => f.skus[x.code].new[i]]),
+          ...M_.map((m, i) => [`${m} sales US$ (today's price)`, (x) => f.skus[x.code].rev_now[i]]), ...M_.map((m, i) => [`${m} sales US$ (recommended price)`, (x) => f.skus[x.code].rev_new[i]])], rows) }, '↓ CSV'), view.btns)));
+      const cols = [['Article\nCode', (x) => x.code], ['Description', (x) => x.name], ['Role', (x) => x.role || '–'], ['Unit', (x) => f.skus[x.code].uom || '–'],
+        ...M_.map((m, i) => [m, (x) => show(val(x, basis)[i]), 1]), ['Dec – Mar', (x) => show(d3.sum(val(x, basis))), 1]];
+      if (basis === 'new') cols.push(['vs today’s\nprice', (x) => { const a = d3.sum(val(x, 'new')), b = d3.sum(val(x, 'now')); return b ? el('span', { class: a < b ? 'down' : a > b ? 'up' : '' }, fmt.pct((a / b - 1) * 100, 1)) : '–'; }, 1]);
+      const groups = [['Article', 4, 0], [`Forecast by month, ${FCV.what === 'units' ? 'units' : 'sales US$'} ${basis === 'now' ? 'at today’s price' : 'at the recommended price'}`, cols.length - 4, 1]];
+      tbl.replaceChildren(el('div', { class: 'xr-wrap' }, el('table', { class: 'xr' },
+        el('thead', {}, el('tr', { class: 'xr-groups' }, groups.map(([g, n, k]) => el('th', { colspan: n, class: 'xr-g' + k }, g))),
+          el('tr', {}, cols.map(([h, , n], i) => el('th', { class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (n ? 'num' : '') }, h)))),
+        el('tbody', {}, rows.map((x) => el('tr', { onclick: () => openSku(x.code) }, cols.map(([, g, n], i) => el('td', { class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (n ? 'num' : '') }, g(x)))))))));
+      xrTopScroll(tbl);
+    }
+    draw();
+    sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Forecast by month, to March'),
+      el('p', { class: 'sub' }, `${fmt.n(rows.length)} articles${missing ? ` (${fmt.n(missing)} without a forecast)` : ''}. Our forecast from ${f.start}; each week is split across months by day. Units in each article’s base unit (KG, PC…). Use the filter on Today’s price to narrow the articles.`))),
+      kp, bar, tbl);
+    view.apply();
+  });
+  return sec;
+}
 V.forecast = () => {
   const t = FC.t; const out = el('div', { style: 'display:grid;gap:18px' });
   const chart = el('div', { class: 'chart' });
@@ -780,7 +821,7 @@ V.forecast = () => {
       num('basket', 'Basket rise cap, %', 'sales-weighted, all articles', 0.1)),
     el('div', { class: 'toolbar' }, chk('holdKvi', 'Hold everyday KVIs (112 articles)'), chk('cuts', 'Allow price cuts'),
       el('button', { class: 'btn primary', style: 'margin-left:auto', onclick: () => { FC.result = planWith(t, FC.source === 'upload' ? FC.upload : null); flowChanged('forecast'); FC.stale = false; render(); } }, 'Build my plan')));
-  out.append(fcCard, tgCard);
+  out.append(fcCard, monthCard(), tgCard);
   if (FC.result) { const r = FC.result;
     out.append(el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Your plan'), el('p', { class: 'sub' }, `${r.source === 'upload' ? 'Your uploaded forecast' : 'Current forecast'} · rises ≤ ${r.t.maxRise}% (low confidence ≤ ${r.t.lowRise}%) · units ≤ −${r.t.unitCap}% · basket ≤ ${r.t.basket}%`)),
         el('button', { class: 'btn primary', onclick: () => { PL.plan = 'custom'; go('prices'); } }, 'See it in Recommended price →')),

@@ -7,6 +7,8 @@ Writes dashboard/studio/data/:
   weekly.json   chain totals by week (now / likely / cautious / optimistic units and GP) and by wave
   weekly_sku.json  week-by-week units now vs new for every changed SKU
   flags.json    rule FLAGs / FAILs per SKU
+  forecast_month.json  forecast by calendar month to March for every article shown: units and sales at today's price
+                and at the recommended price (weeks split across months by day)
   history/gNN.json  weekly price history per SKU (one file per MainGroup): regular and selling price, cost (with IVA, per
                 sales pack) and units, Jan 2024 on
 Money in US dollars at 1,050 Kz, gross profit after IVA.
@@ -126,6 +128,35 @@ def weekly():
     return ({"weeks": t.Week.tolist(), "chain": rec(t.drop(columns="Week")),
              "by_wave": {k: g.gain.round(0).tolist() for k, g in bw.groupby("Wave")}},
             {"weeks": sorted(ws.Week.dt.strftime("%Y-%m-%d").unique().tolist()), "skus": per})
+
+
+FC_MONTHS = pd.period_range("2026-12", "2027-03", freq="M")
+
+
+def forecast_month():
+    """units and sales (US$, with IVA) per article and calendar month, Dec 2026 - Mar 2027, from the 52-week forecast"""
+    w = pd.read_parquet(CL / "weekly_impact.parquet")
+    plc = price_list()
+    codes = set(plc.Code)
+    w = w[w.Code.isin(codes)].copy()
+    mv = w.Code.isin(plc.Code[plc.Wave == "Re-price"])
+    w.loc[mv, "Units_new_L"], w.loc[mv, "Rev_new_L_KZ"] = w.loc[mv, "Units_now"], w.loc[mv, "Rev_now_KZ"]
+    # each week's 7 days go to their own month
+    days = w.loc[w.index.repeat(7)].copy()
+    days["Day"] = days.Week + pd.to_timedelta(np.tile(np.arange(7), len(w)), unit="D")
+    days["Month"] = days.Day.dt.to_period("M")
+    days = days[days.Month.isin(FC_MONTHS)]
+    cols = ["Units_now", "Units_new_L", "Rev_now_KZ", "Rev_new_L_KZ"]
+    days[cols] = days[cols] / 7
+    g = days.groupby(["Code", "Month"])[cols].sum()
+    s = pd.read_parquet(sorted((ROOT / "checkpoints").glob("sales_article_level_*.parquet"))[-1], columns=["ArticleCode", "BaseUOM"])
+    uom = s.assign(Code=s.ArticleCode.astype(str).str.lstrip("0")).groupby("Code").BaseUOM.agg(lambda x: x.mode().iloc[0])
+    out = {}
+    for code, d in g.groupby(level=0):
+        d = d.droplevel(0).reindex(FC_MONTHS).fillna(0)
+        out[code] = {"now": d.Units_now.round(1).tolist(), "new": d.Units_new_L.round(1).tolist(),
+                     "rev_now": (d.Rev_now_KZ / FX).round(0).tolist(), "rev_new": (d.Rev_new_L_KZ / FX).round(0).tolist(), "uom": uom.get(code, "")}
+    return {"months": [m.strftime("%b %Y") for m in FC_MONTHS], "start": w.Week.min().strftime("%d %b %Y"), "skus": out}
 
 
 def history():
@@ -275,7 +306,7 @@ def main():
     print(f"history          {len(groups)} group files, {sum(len(d) for d in hist.values())} SKUs")
     m = meta()
     m["history_files"] = groups
-    for name, obj in [("meta", m), ("skus", skus()), ("weekly", wk), ("weekly_sku", wk_sku), ("flags", flags())]:
+    for name, obj in [("meta", m), ("skus", skus()), ("weekly", wk), ("weekly_sku", wk_sku), ("flags", flags()), ("forecast_month", forecast_month())]:
         p = OUT / f"{name}.json"
         p.write_text(json.dumps(obj, separators=(",", ":"), default=str), encoding="utf-8")
         print(f"{p.name:16s} {p.stat().st_size / 1024:8.0f} KB")
