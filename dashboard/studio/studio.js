@@ -62,9 +62,7 @@ let M, SKUS, BY_CODE, WEEKLY, FLAGS, WSKU = null;
 const PAGES = [
   ['Pricing', [['overview', 'Overview', 'overview'], ['today', 'Today’s price', 'coin'], ['competitors', 'Competitor prices', 'tag'], ['elasticity', 'Price elasticity', 'curve'], ['forecast', 'Forecast & target', 'upload'],
     ['prices', 'Recommended price', 'tag'], ['simulator', 'Simulator', 'sliders'], ['final', 'Final price', 'layers']]],
-  ['Go-live', [['rollout', 'Rollout & test', 'flag'], ['monitoring', 'Monitoring', 'activity']]],
-  ['Control', [['rules', 'Business rules', 'shield'], ['stockouts', 'Stock-outs', 'box'], ['health', 'Model health', 'flask']]],
-  ['Reference', [['portfolio', 'Portfolio', 'grid'], ['method', 'Method', 'book']]],
+  ['Control', [['monitoring', 'Monitoring', 'activity'], ['stockouts', 'Stock health', 'box']]],
 ];
 const TITLES = Object.fromEntries(PAGES.flatMap(([, ps]) => ps.map(([id, t]) => [id, t])));
 
@@ -1247,7 +1245,7 @@ V.rules = () => {
 
 V.stockouts = () => {
   const s = M.stockouts;
-  return [head('Supply', 'Stock-outs', 'Weeks when a store that normally sells an article sold none: an estimate from sales, since stock is only recorded monthly.'),
+  return [head('Control', 'Stock health', 'Weeks when a store that normally sells an article sold none: an estimate from sales, since stock is only recorded monthly.'),
     el('div', { class: 'kpis' }, kpi('Store-weeks out of stock', fmt.pct(s.gap_pct, 1, false), `plus ${fmt.pct(s.edge_pct, 1, false)} ran out mid-week`), kpi('Lost sales', '$' + s.lost_sales_m.toFixed(1) + 'M', fmt.pct(s.lost_sales_pct, 1, false) + ' of sales, last 52 weeks', 'down'),
       kpi('Lost gross profit', '$' + s.lost_gp_m.toFixed(2) + 'M', fmt.pct(s.lost_gp_pct, 1, false) + ' of gross profit after IVA', 'down'), kpi('Articles affected', fmt.n(s.skus), 'at least one stock-out week')),
     el('div', { class: 'grid-2' }, card('Lost sales by group', 'Last 52 weeks', barList(M.stock_groups.map((g) => ({ label: g.MainGroup, value: g.Lost_sales_USD, text: fmt.usd(g.Lost_sales_USD), title: `${fmt.pct(g['Lost_units_%'], 1, false)} of units` })))),
