@@ -381,3 +381,25 @@ table.t tbody tr:hover td { background: var(--plum-50); }
 table.t tr.hi td { background: #FFF6EC; }
 table.t th.sortable:hover { background: var(--plum-100); }
 .tablebox { box-shadow: 0 1px 2px rgba(24,25,23,.05); }
+
+/* simple tables with coloured column blocks (same colours as the grouped tables) */
+table.t.grouped tr.xr-groups th { top: 0; height: 32px; box-sizing: border-box; color: #fff; font-size: 12px; font-weight: 700; letter-spacing: .02em; text-transform: none; padding: 0 12px; border-bottom: 0; }
+table.t.grouped thead tr:nth-child(2) th { top: 32px; }
+table.t .xr-g0 { background: var(--ink-2); } table.t .xr-g1 { background: var(--plum); } table.t .xr-g2 { background: var(--navy); }
+table.t .xr-g3 { background: var(--gold-400); color: #3B2300 !important; } table.t .xr-g4 { background: #7A3E9D; }
+table.t th.xc-0 { background: #F1F2EE; }
+table.t th.xc-1 { background: var(--plum-100); color: #2C5A12; border-bottom-color: var(--plum-400); } table.t td.xc-1 { background-color: #F7FBF3; }
+table.t th.xc-2 { background: var(--navy-100); color: #173B5C; border-bottom-color: #6E9BC6; } table.t td.xc-2 { background-color: #F4F8FC; }
+table.t th.xc-3 { background: var(--gold-100); color: #7A3F00; border-bottom-color: var(--gold-400); } table.t td.xc-3 { background-color: #FFF9F2; }
+table.t th.xc-4 { background: #EFE6F5; color: #4F2468; border-bottom-color: #A57CC0; } table.t td.xc-4 { background-color: #FAF6FC; }
+table.t .xc-1.xc-start { box-shadow: inset 2px 0 0 var(--plum-400); } table.t .xc-2.xc-start { box-shadow: inset 2px 0 0 #6E9BC6; }
+table.t .xc-3.xc-start { box-shadow: inset 2px 0 0 var(--gold-400); } table.t .xc-4.xc-start { box-shadow: inset 2px 0 0 #A57CC0; } table.t .xc-0.xc-start { box-shadow: inset 2px 0 0 var(--line); }
+table.t tr.xr-groups th.xc-start { box-shadow: inset 2px 0 0 rgba(255,255,255,.55); }
+table.t.grouped tbody tr:nth-child(even) td { background-image: linear-gradient(rgba(24,25,23,.028), rgba(24,25,23,.028)); }
+table.t.grouped tbody tr:nth-child(even) td.xc-0 { background-color: var(--panel); }
+table.t.grouped tbody tr:hover td { background-image: linear-gradient(rgba(63,122,28,.11), rgba(63,122,28,.11)); }
+/* the article column stays in view when the table scrolls sideways */
+table.t.grouped td:first-child, table.t.grouped thead tr:nth-child(2) th:first-child { position: sticky; left: 0; z-index: 1; background-color: var(--panel); box-shadow: 4px 0 6px -4px rgba(0,0,0,.18); }
+table.t.grouped thead tr:nth-child(2) th:first-child { z-index: 3; background: #F1F2EE; }
+table.t.grouped tr.xr-groups th:first-child { position: sticky; left: 0; z-index: 4; }
+table.t td .pill { font-size: 11px; }

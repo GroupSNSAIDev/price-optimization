@@ -124,10 +124,10 @@ function colChart(box, data, { h = 260, fmtv = fmt.usd, names = ['Likely', 'Caut
 }
 
 // ---------------------------------------------------------------- tables
-function dataTable({ cols, rows, sort, onRow, hi, pageSize = 0, rowKey }) {
+function dataTable({ cols, rows, sort, onRow, hi, pageSize = 0, rowKey, groups }) {
   const state = { sort: sort || null, page: 0 };
   const wrap = el('div', { style: 'display:grid;gap:10px' });
-  const box = el('div', { class: 'tablebox' }); const table = el('table', { class: 't' }); box.append(table);
+  const box = el('div', { class: 'tablebox' }); const table = el('table', { class: 't' + (groups ? ' grouped' : '') }); box.append(table);
   const pager = el('div', { class: 'pager' });
   wrap.append(box); if (pageSize) wrap.append(pager);
   function draw() {
@@ -136,12 +136,12 @@ function dataTable({ cols, rows, sort, onRow, hi, pageSize = 0, rowKey }) {
       rs.sort((a, b) => { const va = val(a), vb = val(b); if (va == null) return 1; if (vb == null) return -1; return (va > vb ? 1 : va < vb ? -1 : 0) * state.sort.dir; }); }
     const n = rs.length; const pages = pageSize ? Math.max(1, Math.ceil(n / pageSize)) : 1; state.page = Math.min(state.page, pages - 1);
     const view = pageSize ? rs.slice(state.page * pageSize, (state.page + 1) * pageSize) : rs;
-    const thead = el('thead', {}, el('tr', {}, cols.map((c) => { const sorted = state.sort && state.sort.k === c.key;
+    const thead = el('thead', {}, groups ? el('tr', { class: 'xr-groups' }, groups.map(([g, n, k]) => el('th', { colspan: n, class: 'xr-g' + k }, g))) : null, el('tr', {}, cols.map((c) => { const sorted = state.sort && state.sort.k === c.key;
       return el('th', { class: (c.num ? 'num ' : '') + (c.key ? 'sortable' : ''), onclick: c.key ? () => { state.sort = { k: c.key, dir: sorted ? -state.sort.dir : (c.num ? -1 : 1) }; draw(); } : null },
         c.h, sorted ? el('span', { class: 'arr' }, state.sort.dir > 0 ? '↑' : '↓') : null); })));
     const tbody = el('tbody', {}, view.map((r) => el('tr', { class: (onRow ? 'click ' : '') + (hi && hi(r) ? 'hi' : ''), onclick: onRow ? () => onRow(r) : null, 'data-key': rowKey ? rowKey(r) : null },
       cols.map((c) => { const v = c.f ? c.f(r) : r[c.key]; return el('td', { class: (c.num ? 'num ' : '') + (c.cls || '') }, v instanceof Node ? v : v == null ? '–' : String(v)); }))));
-    table.replaceChildren(thead, tbody);
+    table.replaceChildren(thead, tbody); if (groups) xrTint(table);
     if (pageSize) pager.replaceChildren(el('span', {}, `${fmt.n(n)} articles · page ${state.page + 1} of ${pages}`),
       el('div', { class: 'toolbar' }, el('button', { class: 'btn', disabled: state.page === 0 || null, onclick: () => { state.page--; draw(); box.scrollTop = 0; } }, '← Previous'),
         el('button', { class: 'btn', disabled: state.page >= pages - 1 || null, onclick: () => { state.page++; draw(); box.scrollTop = 0; } }, 'Next →')));
@@ -709,7 +709,8 @@ function elasSelection() {
   return el('div', { style: 'display:grid;gap:18px' },
     el('div', { class: 'kpis' }, order.map((b) => { const x = bands.find((y) => y[0] === b); return kpi(b, x ? fmt.n(x[1].n) : '0', x ? `${(x[1].rev / tot * 100).toFixed(0)}% of revenue` : 'no articles'); })),
     card('Every article in this selection', 'Rise elasticity; bigger dot = more revenue. Left = customers react strongly, right = they barely react. Click a dot for the article.', dist),
-    card('Articles', 'Click a row for the full explanation', dataTable({ rows, sort: { k: 'rev', dir: -1 }, pageSize: 100, onRow: (r) => { SEL.code = r.code; store.set('sel', SEL); render(); }, cols: [
+    card('Articles', 'Click a row for the full explanation', dataTable({ rows, sort: { k: 'rev', dir: -1 }, pageSize: 100,
+      groups: [['Article', 1, 0], ['Price elasticity', 4, 1], ['Sales', 2, 2]], onRow: (r) => { SEL.code = r.code; store.set('sel', SEL); render(); }, cols: [
       { h: 'Article', key: 'name', f: artCell }, { h: 'Rise', key: 'e_rise', num: 1, f: (r) => r.e_rise.toFixed(2) }, { h: 'Cut', key: 'e_cut', num: 1, f: (r) => r.e_cut.toFixed(2) },
       { h: 'Band', key: 'e', f: (r) => pill(bandOf(r.e), BAND_TONE[bandOf(r.e)]) }, { h: 'Confidence', key: 'conf', f: (r) => pill(r.conf, r.conf === 'High' ? 'ok' : r.conf === 'Low' ? 'warn' : '') },
       { h: 'Stays in sub group', key: 'div', num: 1, f: (r) => fmt.pct((r.div || 0) * 100, 0, false) }, { h: 'Revenue', key: 'rev', num: 1, f: (r) => fmt.usd(r.rev) }] })));
@@ -990,7 +991,8 @@ V.prices = () => {
     { h: 'Margin now → new', key: 'm_now', num: 1, f: (r) => r.m_now == null ? '–' : r.chg ? `${r.m_now.toFixed(1)}% → ${r.m_new.toFixed(1)}%` : `${r.m_now.toFixed(1)}%` },
     { h: 'Gain in period', key: 'pg', num: 1, f: (r) => Math.abs(r.pg) >= 0.5 ? fmt.usdSigned(r.pg) : '–' },
   ];
-  const table = dataTable({ cols, rows: filt(), sort: { k: 'pg', dir: -1 }, onRow: (r) => openSku(r.code), pageSize: 100 });
+  const table = dataTable({ cols, rows: filt(), sort: { k: 'pg', dir: -1 }, onRow: (r) => openSku(r.code), pageSize: 100,
+    groups: [['Article', 1, 0], ['Today', 1, 2], ['Recommended', 2, 1], ['Effect in the period', 3, 3]] });
   const refresh = () => { const rs = filt(); table.update(rs); count.textContent = `${fmt.n(rs.length)} articles · their gain ${fmt.usd(d3.sum(rs, (r) => r.pg))} in the period`; };
   const chip = (key, val, label, n) => { const b = el('button', { class: 'chip', 'aria-pressed': String(PL[key] === val), onclick: () => { PL[key] = val; b.parentElement.querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', 'false')); b.setAttribute('aria-pressed', 'true'); refresh(); } }, label, n != null ? el('span', { class: 'n' }, fmt.n(n)) : null); return b; };
   const sel = (key, label, opts) => el('select', { class: 'sel', 'aria-label': label, onchange: (e) => { PL[key] = e.target.value; refresh(); } }, el('option', { value: '' }, label), opts.map((o) => el('option', { value: o, selected: PL[key] === o || null }, o)));
@@ -1090,7 +1092,8 @@ function groupSim() {
       { h: 'Gain, optimistic', key: 'gainO', num: 1, f: (r) => fmt.usdSigned(r.gainO) },
       { h: 'Best recommended', key: 'rec', num: 1, sortv: (r) => r.x.chg || 0, f: (r) => r.x.chg ? el('span', {}, el('b', {}, fmt.kz(r.x.new_price)), ' ', chgPill(r.x.chg)) : el('span', { class: 'muted' }, 'hold') },
       { h: 'Recommended gain', key: 'rgain', num: 1, f: (r) => r.x.chg ? fmt.usdSigned(r.rgain) : '–' }];
-    const table = dataTable({ cols, rows, sort: { k: 'gain', dir: -1 }, onRow: (r) => openSku(r.x.code) });
+    const table = dataTable({ cols, rows, sort: { k: 'gain', dir: -1 }, onRow: (r) => openSku(r.x.code),
+      groups: [['Article', 1, 0], ['Today', 1, 2], ['Your price', 4, 1], ['Effect in the period', 4, 3], ['Recommended', 2, 4]] });
     sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Every article'), el('p', { class: 'sub' }, 'Change one article’s % to override the group change. Gains are gross profit in the locked period. Click a row for the article.')), view.btns), table);
     view.apply();
     body.replaceChildren(ctl, sec,
@@ -1176,7 +1179,8 @@ V.final = () => {
     { h: 'Gain, likely', key: 'pg', num: 1, f: (r) => Math.abs(r.pg) >= 0.5 ? el('b', { class: r.pg >= 0 ? 'up' : 'down' }, fmt.usdSigned(r.pg)) : '–' },
     { h: 'Gain, cautious', key: 'pgc', num: 1, f: (r) => Math.abs(r.pgc) >= 0.5 ? fmt.usdSigned(r.pgc) : '–' },
     { h: '', key: 'undo', f: (r) => r.set ? el('button', { class: 'linkbtn', onclick: (e) => { e.stopPropagation(); delete FINAL[r.x.code]; finalSave(); flowChanged('final'); render(); } }, 'Back to recommended') : '' }];
-  const table = dataTable({ cols, rows: filt(), sort: { k: 'pg', dir: -1 }, onRow: (r) => openSku(r.x.code), pageSize: 100 });
+  const table = dataTable({ cols, rows: filt(), sort: { k: 'pg', dir: -1 }, onRow: (r) => openSku(r.x.code), pageSize: 100,
+    groups: [['Article', 1, 0], ['Today', 1, 2], ['Recommended', 1, 4], ['Final price', 3, 1], ['Effect in the period', 4, 3], ['', 1, 0]] });
   const refresh = () => { const rs = filt(); table.update(rs); count.textContent = `${fmt.n(rs.length)} articles · gain ${fmt.usdSigned(d3.sum(rs, (r) => r.pg))} in the period`; };
   const chip = (val, label, n) => { const b = el('button', { class: 'chip', 'aria-pressed': String(FN.dir === val), onclick: () => { FN.dir = val; b.parentElement.querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', 'false')); b.setAttribute('aria-pressed', 'true'); refresh(); } }, label, el('span', { class: 'n' }, fmt.n(n))); return b; };
   const hier = el('div', {}); const drawHier = () => hier.replaceChildren(hierFilter(FN, () => { drawHier(); refresh(); })); drawHier();
