@@ -22,6 +22,13 @@ G3  Volume vs GP frontier: unit-loss caps 5 / 10 / 15 / 20% for every SKU.
 G4  Scenarios: likely / cautious / optimistic, cost drift (CPI 0.6% a month), FX +10% on imported costs, KVI unlocked.
 G5  Timing: GP gain of the plan by start week (23 Nov, 30 Nov, 4 Jan, 1 Feb) over the first 13 weeks.
 G6  Limits waterfall: the plan before the step-3 limits, then each limit added in turn (what each one costs).
+D11 KVIs priced against competitors (kvi_competitor_model.py, weekly KVI shopping reports): a KVI with a competitor
+    recommendation takes that move (shelf price <= competitor median, rise <= 3%, KVI units <= -3% in total, never below
+    cost or the Sakidila floor) instead of the Everyday-KVI hold; its price sensitivity gets the competitor-gap effect
+    (competitors' prices held), so the plan's units and GP match the KVI model. KVIs without competitor prices stay held.
+    A KVI block takes the feasible move closest to the KVI target (or part of it), goes first for the SubGroup's 60% raise
+    slots, is not trimmed by the min-gain rule, and keeps price order only with its own product type (first word of the
+    short description).
 D10 Like articles (allsku_cross.py): articles with the same SubGroup and short description share their price sensitivity,
     react to each other's price (cross-price elasticity) and move as one block: the same % change for the whole family
     (an article held by a rule keeps its own move; the Sakidila +5% floor stays a minimum). Switching inside a family is
@@ -49,6 +56,7 @@ VOL_CAP = {"A": 0.10, "B": 0.15, "C": 0.15}
 MIN_GAIN_KZ_13W, MIN_GAIN_PCT, SMALLEST_MOVE = 500_000, 2.0, 0.90
 REPRICED_PCT, SUPPLY_RISK, MAX_DIV, STOCKOUT_RISK = 15, 0.70, 0.60, 0.20
 CPI_MONTHLY = 0.006
+KVI_FILE = ROOT / "clean" / "competitors" / "kvi_best_prices.parquet"
 SCARCITY = set(json.loads((ROOT / "analysis" / "pilot" / "optimisation_config_sweetspot.json").read_text())["scarcity_skus"])
 
 
@@ -137,6 +145,19 @@ def inputs(forecast=None):
         d.loc[nc.index, "C_Sales"] = d.loc[nc.index, "C"]
         d.loc[nc.index, "C"] = nc
         d.loc[cf.index, "Floor_Min_Chg"] = cf.Floor_Min_Chg
+    # D11 KVIs priced against competitors (scripts/kvi_competitor_model.py)
+    d["KVI_Change"], d["KVI_Gap"], d["KVI_Note"] = np.nan, 0.0, None
+    if KVI_FILE.exists():
+        kv = pd.read_parquet(KVI_FILE).assign(Code=lambda x: x.Code.astype(str)).set_index("Code")
+        kv = kv[kv.index.isin(d.index) & kv.Change_pct.notna()]
+        d.loc[kv.index, "KVI_Change"] = kv.Change_pct / 100
+        d.loc[kv.index, "KVI_Gap"] = kv.Gap_sens.fillna(0)
+        d.loc[kv.index, "KVI_Note"] = kv.Decision
+        d.loc[kv.index, "KVI_Index_now"] = kv.Index_now
+        d.loc[kv.index, "KVI_Index_new"] = kv.Index_new
+        d.loc[kv.index, "KVI_Survey"] = kv.Survey_Week.astype(str).str[:10]
+        for c in ["Elasticity", "Rise", "Cut", "Cautious"]:                    # competitors' prices held: a move also moves the gap
+            d.loc[kv.index, c] = d.loc[kv.index, c] + d.loc[kv.index, "KVI_Gap"]
     return d, bl
 
 
@@ -157,6 +178,17 @@ def allowed_moves(d, kvi_hold=True, vol_cap=None):
             reason = "not on shelf / no stock"
         elif not (r.P > 0) or not (r.C > 0) or r.Base_52w <= 0:
             reason = "no price, cost or forecast"
+        elif kvi_hold and r.get("KVI_Change", np.nan) == r.get("KVI_Change", np.nan):   # D11: the competitor model's move
+            x = float(round(r.KVI_Change, 4))
+            fl_k = r.get("Floor_Min_Chg", np.nan)
+            if (fl_k == fl_k and fl_k > 0) or abs(x) < 1e-9:
+                opts = [x]                                                     # Sakidila floor rise / hold: exact
+            else:                                                              # the move, or part of it when price order or the
+                steps = np.round(np.arange(0, abs(x) + 1e-9, 0.01), 2) * np.sign(x)   # SubGroup limits stop the full move
+                opts = sorted({0.0, x, *[float(v) for v in steps if (v >= x if x < 0 else v <= x)]})
+            out[code] = opts
+            why[code] = "KVI priced against competitors: " + str(r.KVI_Note)
+            continue
         elif kvi_hold and r.Insight == "Everyday KVI":
             reason = "Everyday KVI: held (demo rule)"
         if reason:
@@ -218,8 +250,14 @@ class Group:
         self.has_cross = bool(same.any() and (self.cross > 0).any())
         self.recv = (~same) & ~np.eye(n, dtype=bool)                          # SubGroup diversion goes to articles outside the family
         self.tail = ((d.Confidence == "Low") & (d.ABC == "C")).to_numpy() if "ABC" in d else np.zeros(n, bool)
+        self.kvi = d.KVI_Change.notna().to_numpy() if "KVI_Change" in d else np.zeros(n, bool)   # D11: priced against competitors
+        self.kvi_x = d.KVI_Change.fillna(0).to_numpy(float) if "KVI_Change" in d else np.zeros(n)
         o = np.argsort(self.P)                                                # price order: neighbours within 10% keep their order
         pr = [(a, b) for a, b in zip(o[:-1], o[1:]) if self.P[b] / self.P[a] - 1 < 0.10]
+        if "KVI_Change" in d and "ShortDesc" in d:                         # D11: a KVI keeps price order only with its own product type
+            kv = d.KVI_Change.notna().to_numpy()                            # (first word of the short description: CLQ, RICE ...),
+            pt = d.ShortDesc.fillna("").astype(str).str.upper().str.split(r"[-\s]+").str[0].to_numpy()   # not with e.g. sausages
+            pr = [(a, b) for a, b in pr if not (kv[a] or kv[b]) or pt[a] == pt[b]]
         self.pa, self.pb = np.array([a for a, _ in pr], int), np.array([b for _, b in pr], int)
 
     def units(self, dd, case="L"):
@@ -280,6 +318,9 @@ def blocks(G, allowed):
     for i, c in enumerate(G.codes):
         if i not in done:
             out.append(([i], [(float(x), np.array([x], float)) for x in allowed[c]]))
+    kv = getattr(G, "kvi", None)                                           # D11: KVIs priced against competitors go first
+    if kv is not None and kv.any():                                        # (first claim on the SubGroup's 60% raise slots)
+        out.sort(key=lambda b: not kv[b[0]].any())
     return out
 
 
@@ -315,11 +356,15 @@ def coord_ascent(G, allowed, caps, low, rounds=6):
         changed = False
         for idx, opts in BL:
             best, bv = None, dd[idx].copy()
+            kv = G.kvi[idx]
+            tgt = G.kvi_x[idx][kv][0] if kv.any() else None                   # D11: a KVI block takes the feasible move closest to the KVI target
             for x, vals in opts:
                 t = dd.copy(); t[idx] = vals
                 if not feasible(G, t, caps, low):
                     continue
                 v = G.gp(t)[0].sum() - LAMBDA * (G.W * t).sum()
+                if tgt is not None:
+                    v = -abs(x - tgt) * 1e15 + v
                 if best is None or v > best + 1e-6:
                     best, bv = v, vals
             if not np.allclose(bv, dd[idx]):
@@ -398,6 +443,8 @@ def finalise(d, dd, allowed, caps_by_code):
         low = (g.Confidence == "Low").to_numpy()
         v = dd.reindex(G.codes).fillna(0).to_numpy()
         for idx, opts in blocks(G, allowed):
+            if G.kvi[idx].any():                                           # D11: KVI moves are set by the competitor model, not trimmed
+                continue
             cur = [x for x, vals in opts if np.allclose(vals, v[idx])]
             if not cur or cur[0] == 0:
                 continue
@@ -535,9 +582,9 @@ def main():
     def order_breaks(dd):
         n = 0
         for sg, g in d[valid(d)].groupby("SubGroup"):
-            p = g.P.to_numpy(); q = p * (1 + dd.reindex(g.index).fillna(0).to_numpy())
-            o = np.argsort(p)
-            n += int(sum((p[b] / p[a] - 1 < 0.10) and q[b] < q[a] for a, b in zip(o[:-1], o[1:])))
+            G = Group(g)                                                  # the same neighbour pairs the optimiser keeps in order
+            q = G.P * (1 + dd.reindex(G.codes).fillna(0).to_numpy())
+            n += int(sum(q[b] < q[a] - 1e-6 for a, b in zip(G.pa, G.pb)))
         return n
     g2 = pd.DataFrame([{"Optimiser": "Coordinate ascent (like-article blocks, cross effect, substitution)", **totals(res_c), "Order_breaks": order_breaks(dd_c), "Seconds": round(sec_c)},
                        {"Optimiser": "MILP over price grid (HiGHS, reference: no blocks)", **totals(res_m), "Order_breaks": order_breaks(dd_m), "Seconds": round(sec_m)}])
@@ -571,7 +618,7 @@ def main():
         sc_rows.append({"Scenario": name, "GP_now_$": tt.GP_now / FX, "GP_gain_likely_$": (tt.GP_L - tt.GP_now) / FX})
     al_kvi, _ = allowed_moves(d, kvi_hold=False)
     x, _ = run_plan(d, al_kvi, caps, "coord" if pick == 0 else "milp")
-    sc_rows.append({"Scenario": "KVI unlocked (Everyday KVIs optimised too)", **totals(evaluate(d, finalise(d, x, al_kvi, caps), bl)[0])})
+    sc_rows.append({"Scenario": "KVI unlocked (all KVIs optimised freely, no competitor limits)", **totals(evaluate(d, finalise(d, x, al_kvi, caps), bl)[0])})
     scen = pd.DataFrame(sc_rows)
 
     # ---- G5 timing
@@ -590,6 +637,10 @@ def main():
 
     # ---- outputs
     out = d.join(res).join(pd.Series(why, name="Hold_Reason"))
+    lim = out.KVI_Change.notna() & ((out.Change.fillna(0) - out.KVI_Change).abs() > 0.0051)   # beyond the 1% option grid's rounding
+    out["KVI_Plan_Limited"] = lim
+    out.loc[lim, "Hold_Reason"] = [f"KVI: competitor model {k * 100:+.1f}%, plan {c * 100:+.1f}% (price order with like articles / at most 60% of the SubGroup raised)"
+                                   for k, c in zip(out.KVI_Change[lim], out.Change.fillna(0)[lim])]
     out["Change_%"] = out.Change.fillna(0) * 100
     out["Units_chg_%"] = (out.Units_L / out.Units_now - 1) * 100
     out["GP_gain_52w_$"] = (out.GP_L - out.GP_now) / FX

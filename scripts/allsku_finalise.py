@@ -33,6 +33,7 @@ import pandas as pd
 
 import pilot_recommend as R
 from allsku_optimise import LOW_RISE, MAX_RISE
+KVI_MAX_RISE = 0.03                                   # D11: KVIs priced against competitors (kvi_competitor_model.py)
 
 ROOT = Path(__file__).resolve().parents[1]
 CL, OUT = ROOT / "clean" / "allsku", ROOT / "analysis" / "allsku"
@@ -205,6 +206,24 @@ def main():
             new.append(p); note.append("above the Sakidila +5% floor"); continue
         cap = 0.15 if r.ABC != "A" else 0.10
         rise_cap = (LOW_RISE if r.Confidence == "Low" else MAX_RISE) + 0.005
+        kvi = r.get("KVI_Change", np.nan) == r.get("KVI_Change", np.nan)
+        if kvi:                                                            # D11 KVI: rounding keeps it within +3% and at or under the competitor median
+            mcap = 100 / r.KVI_Index_now - 1 if r.get("KVI_Index_now", 0) > 0 else np.inf
+            lim = min(mcap, KVI_MAX_RISE + 0.005) if dpc > 0 else mcap
+            while d > lim + 1e-9:
+                lower = [x for x in R.price_points(p) if x < p and (x > cur if dpc > 0 else r.P * x / cur >= r.C)]
+                if not lower:
+                    break
+                p = max(lower)
+                d = p / cur - 1
+            if dpc > 0 and d > lim + 1e-9:
+                new.append(cur); note.append("KVI: no price ending under the competitor median / +3%"); continue
+            if d < 0 and r.P * (1 + d) < r.C:
+                higher = [x for x in R.price_points(p) if p < x < cur and r.P * x / cur >= r.C]
+                p = min(higher) if higher else cur
+                d = p / cur - 1
+            new.append(p); note.append("KVI: competitor median" if d < 0 or abs(d - mcap) < 0.006 else "")
+            continue
         while d > rise_cap:                                                # rounding must not break the rise limit
             lower = [x for x in R.price_points(p) if cur < x < p]
             if not lower:
@@ -254,7 +273,14 @@ def main():
     rules["R7 thresholds"] = np.where(op.Threshold_Flag != "", "FLAG", "PASS")
     rules["R8 recent big rise"] = np.where((fr > 0) & (op["Repriced_26w_%"] >= 15), "FAIL", "PASS")
     rules["R9 markdown running now"] = np.where((fr != 0) & op.index.map(md_now).fillna(False).astype(bool), "FLAG", "PASS")
-    rules["R10 Everyday KVI"] = np.where((fr != 0) & (op.Insight == "Everyday KVI"), "FLAG", "PASS")
+    kvi_comp = op.KVI_Change.notna() if "KVI_Change" in op else pd.Series(False, op.index)
+    rules["R10 Everyday KVI"] = np.where((fr != 0) & (op.Insight == "Everyday KVI") & ~kvi_comp, "FLAG", "PASS")   # KVIs priced against competitors pass R21
+    if "KVI_Index_now" in op:                                               # R21: a KVI priced against competitors stays at or under the median
+        idx_new = op.KVI_Index_now * (1 + fr / 100)
+        sak_k = op.get("Floor_Min_Chg", pd.Series(np.nan, op.index)).fillna(0) > 0
+        rules["R21 KVI at or under competitor median"] = np.select(
+            [kvi_comp & (fr > 0) & (idx_new > 100.5) & ~sak_k, kvi_comp & (fr > 0) & (idx_new > 100.5), kvi_comp & (fr > KVI_MAX_RISE * 100 + 0.6) & ~sak_k],
+            ["FAIL", "FLAG", "FAIL"], "PASS")
     rules["R11 selling vs system price"] = np.where((fr != 0) & op.index.map(acc.Accuracy_Flag).fillna("").str.contains(">5%"), "FLAG", "PASS")
     rules["R12 margin ceiling"] = np.where((fr > 0) & (op["Margin_new_%"] > op.SubGroup.map(sub_p90)), "FLAG", "PASS")
     rules["R14 unit-loss guardrail"] = np.where((fr > 0) & (units < -np.where(op.ABC == "A", 10, 15) - 0.5), "FAIL", "PASS")
@@ -289,6 +315,8 @@ def main():
             parts.append(f"moves with {n} like article{'s' if n > 1 else ''} ({r.Family.split(' | ')[-1]}), cross effect {r.Cross:.2f}")
         elif r.Diversion > 0.2:
             parts.append(f"{r.Diversion * 100:.0f}% of lost sales stay with SubGroup rivals")
+        if r.get("KVI_Index_now", np.nan) == r.get("KVI_Index_now", np.nan):
+            parts.append(f"KVI priced against competitors: index {r.KVI_Index_now:.1f} -> {r.KVI_Index_now * (1 + r['Final_Change_%'] / 100):.1f} vs the median (survey {r.KVI_Survey})")
         parts.append(f"units {r['Units_chg_%']:+.1f}%, GP {r['GP_gain_52w_$']:+,.0f} $/yr")
         return "; ".join(parts)
     op["Reason"] = op.apply(reason, axis=1)

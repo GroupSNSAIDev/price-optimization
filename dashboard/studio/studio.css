@@ -428,3 +428,8 @@ table.t td .pill { font-size: 11px; }
 .kvi-tbl tr.hi td { background: var(--gold-100); }
 .kvi-date { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .kvi-date .note { flex-basis: 100%; }
+.kvi-heat th, .kvi-heat td { padding: 6px 7px; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.kvi-heat .kh-name { position: sticky; left: 0; z-index: 2; background: var(--panel); max-width: 220px; overflow: hidden; text-overflow: ellipsis; border-right: 1px solid var(--line); }
+.kvi-heat thead .kh-name { z-index: 3; background: var(--plum-50); }
+.kvi-heat .kh-rec { border-left: 2px solid var(--ink-2); }
+.kvi-heat tbody tr:hover td { outline: 1px solid var(--line); }

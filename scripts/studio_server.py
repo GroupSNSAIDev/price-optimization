@@ -11,6 +11,8 @@ API (localhost only)
        4. runs scripts/import_kvi_reports.py (clean + stack all weeks) and scripts/kvi_competitor_model.py (retrain + best prices)
        5. answers with what was read and the new summary; the page reloads data/kvi.json
   POST /api/kvi/remove            body {"file": name} -> moves that week to _removed/ and re-runs steps 4-5
+  POST /api/kvi/replan            the whole price plan with the latest KVI prices, in the background (~10 min):
+                                  allsku_optimise -> allsku_finalise -> allsku_checks -> build_studio_data --selection
 Run:  python scripts/studio_server.py [port]      (default 8050)
 """
 import json
@@ -69,6 +71,38 @@ def files():
     return sorted(out, key=lambda x: x["date"] or "")
 
 
+PLAN = {"running": False, "step": "", "started": None, "finished": None, "ok": None, "error": "", "log": ""}
+PLAN_STEPS = (("Optimising all prices (about 8 min)", ["allsku_optimise.py"]), ("Price list and rules", ["allsku_finalise.py"]),
+              ("Checks", ["allsku_checks.py"]), ("Studio data", ["build_studio_data.py", "--selection"]))
+
+
+def mtime(p):
+    try:
+        return datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+    except OSError:
+        return None
+
+
+def replan():
+    """the whole price plan with the latest KVI prices: optimiser -> price list -> checks -> studio data"""
+    PLAN.update(running=True, ok=None, error="", log="", started=datetime.now().strftime("%Y-%m-%d %H:%M"), finished=None)
+    try:
+        for step, args in PLAN_STEPS:
+            PLAN["step"] = step
+            p = subprocess.run([sys.executable, str(ROOT / "scripts" / args[0]), *args[1:]], cwd=ROOT, capture_output=True, text=True, timeout=7200)
+            PLAN["log"] += f"== {step}" + chr(10) + p.stdout[-1500:]
+            if p.returncode and args[0] != "allsku_checks.py":
+                raise RuntimeError(f"{args[0]} failed: {p.stderr.strip().splitlines()[-1] if p.stderr.strip() else 'see log'}")
+            if p.returncode:
+                PLAN["error"] = "checks reported a FAIL: see analysis/allsku/checks.xlsx"
+        PLAN["ok"] = not PLAN["error"]
+    except Exception as e:
+        PLAN.update(ok=False, error=str(e))
+    finally:
+        PLAN.update(running=False, step="", finished=datetime.now().strftime("%Y-%m-%d %H:%M"))
+        LOCK.release()
+
+
 def rebuild():
     log = []
     for step, script in (("Cleaning all weeks", "import_kvi_reports.py"), ("Training the model", "kvi_competitor_model.py")):
@@ -100,7 +134,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.startswith("/api/kvi/status"):
-            return self.reply(200, {"upload": True, "files": files(), **STATE})
+            return self.reply(200, {"upload": True, "files": files(), **STATE, "plan": PLAN,
+                                    "kvi_built": mtime(ROOT / "clean" / "competitors" / "kvi_best_prices.parquet"),
+                                    "plan_built": mtime(ROOT / "clean" / "allsku" / "price_list.parquet")})
         return super().do_GET()
 
     def do_POST(self):
@@ -127,6 +163,11 @@ class Handler(SimpleHTTPRequestHandler):
             finally:
                 STATE.update(busy=False, step="")
                 LOCK.release()
+        if self.path.startswith("/api/kvi/replan"):
+            if not LOCK.acquire(blocking=False):
+                return self.reply(409, {"error": "an upload or a plan update is already running"})
+            threading.Thread(target=replan, daemon=True).start()     # releases LOCK when done
+            return self.reply(202, {"ok": True, "started": True})
         if self.path.startswith("/api/kvi/remove"):
             try:
                 name = Path(json.loads(self.rfile.read(n) or b"{}").get("file", "")).name

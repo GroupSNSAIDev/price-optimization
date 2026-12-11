@@ -194,6 +194,17 @@ function whyPrice(s) {
   box.append(rows, notes);
   const line = (k, v, cls) => rows.append(el('dt', {}, k), el('dd', { class: cls || '' }, v));
   line('Fresmart today → recommended', `${fmt.kz(s.price)} → ${fmt.kz(rec)}`);
+  const kvBox = el('div', {}); box.append(kvBox);
+  kviLoad().then((J) => {   // KVIs priced against competitors (weekly KVI shopping reports), in our selling pack
+    const k = J && J.items.find((x) => x.Code === s.code);
+    if (!k || !k.Index_now || !s.price) return;
+    const med = s.price * 100 / k.Index_now, low = k.Comp_Min_Kz && k.Shelf_Price_Kz ? s.price * k.Comp_Min_Kz / k.Shelf_Price_Kz : null, idx = rec / med * 100;
+    kvBox.append(el('div', { class: 'section-t', style: 'margin-top:12px' }, `KVI competitor survey (${J.latest_survey})`),
+      el('dl', { class: 'kv' }, el('dt', {}, 'Competitor median'), el('dd', {}, fmt.kz(med)), low ? el('dt', {}, 'Cheapest competitor') : null, low ? el('dd', {}, fmt.kz(low)) : null,
+        el('dt', {}, 'Price index today → recommended'), el('dd', {}, `${fmt.n(k.Index_now, 1)} → `, el('b', { class: kviTone(idx) }, fmt.n(idx, 1)))),
+      el('p', { class: 'note' }, `Index = our price / competitor median × 100 (same article, no promotions). KVIs stay at or under the median, rise at most +${fmt.n(J.limits.max_rise_pct)}%. `,
+        el('button', { class: 'linkbtn', onclick: () => { KV.code = s.code; kviSave(); closeDrawer(); go('kvi'); } }, 'See its competitor history →')));
+  });
   loadCR().then((cr) => {
     const r = cr && cr.by.get(s.code);
     const vs = r && r['VNCS\nS.P'], zs = r && r['ZCDC\nS.P'];
@@ -1360,8 +1371,8 @@ V.method = () => {
 // ---------------------------------------------------------------- KVI competitors (weekly KVI shopping reports + the KVI price model)
 /* data/kvi.json from scripts/kvi_competitor_model.py; the weekly upload goes to scripts/studio_server.py (local only) */
 let KVI = null, KVI_API = null;
-const KV = Object.assign({ code: null, group: '', q: '', chains: false }, store.get('kviview', {}));
-const kviSave = () => store.set('kviview', { group: KV.group, chains: KV.chains, code: KV.code });
+const KV = Object.assign({ code: null, group: '', q: '', chains: false, view: 'table' }, store.get('kviview', {}));
+const kviSave = () => store.set('kviview', { group: KV.group, chains: KV.chains, code: KV.code, view: KV.view });
 function kviLoad(force) {
   if (KVI && !force) return Promise.resolve(KVI);
   return getJSON('data/kvi.json' + (force && !KEY ? `?t=${Date.now()}` : '')).then((j) => {
@@ -1431,6 +1442,75 @@ function kviUpload(onDone) {
   kviApi().then((api) => { if (api) drawList(api); else box.replaceChildren(el('div', { class: 'banner info' }, 'Uploading works on the local studio: run ', el('code', {}, 'python scripts/studio_server.py'), ' and open http://localhost:8050/studio/. This copy shows the latest history and recommendations.')); });
   return box;
 }
+function kviPlan() {   // the whole price plan with the latest KVI prices (local server: optimiser -> price list -> checks -> studio data)
+  const box = el('div', { class: 'kvi-up' });
+  let timer = null;
+  function draw(api) {
+    if (!api) { box.replaceChildren(el('p', { class: 'note' }, 'The price plan is updated on the local studio (python scripts/studio_server.py).')); return; }
+    const P = api.plan || {}, stale = api.kvi_built && api.plan_built && api.kvi_built > api.plan_built;
+    const btn = el('button', { class: 'btn primary', disabled: P.running || null, onclick: () => {
+      if (!confirm('Re-run the whole price plan with the latest KVI prices? It takes about 10 minutes; the studio keeps working meanwhile.')) return;
+      fetch('/api/kvi/replan', { method: 'POST' }).then((r) => r.json()).then((j) => { if (!j.ok) throw new Error(j.error); poll(); })
+        .catch((x) => box.prepend(el('div', { class: 'banner warn' }, `Could not start: ${x.message}`))); } }, P.running ? 'Updating…' : '↻ Update the price plan');
+    box.replaceChildren(
+      P.running ? el('div', { class: 'banner info kvi-progress' }, el('span', { class: 'spin', 'aria-hidden': 'true' }), el('b', {}, 'Updating the price plan'), ` · ${P.step || 'starting'}… (started ${P.started})`)
+        : P.ok === true ? el('div', { class: 'banner ok' }, `Price plan updated ${P.finished} with the latest KVI prices. `, el('button', { class: 'linkbtn', onclick: () => location.reload() }, 'Reload the studio to see it'))
+        : P.ok === false ? el('div', { class: 'banner warn' }, `The update stopped: ${P.error}`)
+        : stale ? el('div', { class: 'banner warn' }, `The KVI prices (${api.kvi_built}) are newer than the price plan (${api.plan_built}): update the plan so Recommended and Final price use them.`)
+        : el('p', { class: 'note' }, `The price plan (${api.plan_built}) already uses these KVI prices.`),
+      el('div', { class: 'toolbar' }, btn, el('span', { class: 'note' }, 'Optimiser, price list and rules, checks, studio data: about 10 minutes.')));
+    if (P.running && !timer) timer = setInterval(poll, 5000);
+    if (!P.running && timer) { clearInterval(timer); timer = null; }
+  }
+  function poll() { fetch('/api/kvi/status', { cache: 'no-store' }).then((r) => r.json()).then((j) => { if (!box.isConnected && timer) { clearInterval(timer); timer = null; return; } draw(j); }).catch(() => {}); }
+  kviApi().then((api) => { if (api) poll(); else draw(null); });
+  return box;
+}
+/* now -> recommended price index per KVI (dumbbell), market median = 100 */
+function kviDumbbell(box, rs, onPick) {
+  box.replaceChildren();
+  if (!rs.length) { box.append(el('p', { class: 'note' }, 'No KVI matches the filter.')); return; }
+  const w = Math.max(320, box.clientWidth || 700), narrow = w < 640, rowH = 24, m = { t: 30, r: 54, b: 26, l: narrow ? 128 : 250 };
+  const h = m.t + m.b + rs.length * rowH;
+  const vals = rs.flatMap((r) => [r.Index_now, r.Index_new]).filter((v) => v != null);
+  const x = d3.scaleLinear().domain([Math.max(40, Math.min(80, d3.min(vals) - 3)), Math.min(135, Math.max(106, d3.max(vals) + 3))]).range([m.l, w - m.r]);
+  const svg = d3.select(box).append('svg').attr('width', w).attr('height', h).attr('role', 'img').attr('aria-label', 'Price index now and recommended per KVI');
+  svg.append('rect').attr('x', x(x.domain()[0])).attr('y', m.t - 8).attr('width', x(100) - x(x.domain()[0])).attr('height', h - m.t - m.b + 8).attr('fill', 'var(--plum-50)');
+  svg.append('g').attr('class', 'gridl').attr('transform', `translate(0,${m.t - 8})`).call(d3.axisTop(x).ticks(narrow ? 4 : 8).tickSize(-(h - m.t - m.b + 8)).tickFormat(''));
+  svg.append('g').attr('class', 'ax').attr('transform', `translate(0,${h - m.b})`).call(d3.axisBottom(x).ticks(narrow ? 4 : 8).tickSizeOuter(0));
+  svg.append('line').attr('x1', x(100)).attr('x2', x(100)).attr('y1', m.t - 12).attr('y2', h - m.b).attr('stroke', 'var(--bad)').attr('stroke-width', 1.5).attr('stroke-dasharray', '4 3');
+  svg.append('text').attr('class', 'lbl-strong').attr('x', x(100)).attr('y', m.t - 16).attr('text-anchor', 'middle').text('Market median = 100');
+  svg.append('text').attr('class', 'lbl').attr('x', x(x.domain()[0]) + 4).attr('y', m.t - 16).text('cheaper than the market');
+  const g = svg.selectAll('g.r').data(rs).join('g').attr('class', 'r').attr('transform', (r, i) => `translate(0,${m.t + i * rowH + rowH / 2})`).style('cursor', 'pointer')
+    .on('click', (ev, r) => onPick(r))
+    .on('mousemove', (ev, r) => showTip(ev, r.Article, [['Index today', fmt.n(r.Index_now, 1)], ['Recommended', `${fmt.n(r.Index_new, 1)} (${fmt.pct(r.Change_pct, 1)})`],
+      ['GP a year', fmt.usdSigned(r.GP_gain_USD)], ['Units', fmt.pct(r.Units_chg_pct, 1)], ['Why', r.Decision || '–']])).on('mouseleave', hideTip);
+  g.append('rect').attr('x', 0).attr('y', -rowH / 2).attr('width', w).attr('height', rowH).attr('fill', 'transparent');
+  const nm = (t) => { const n = narrow ? 17 : 34; return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+  g.append('text').attr('class', 'lbl').attr('x', m.l - 10).attr('dy', '0.35em').attr('text-anchor', 'end').text((r) => nm(r.Article));
+  g.append('line').attr('x1', (r) => x(r.Index_now)).attr('x2', (r) => x(r.Index_new ?? r.Index_now)).attr('stroke', (r) => r.Change_pct < 0 ? 'var(--gold-400)' : 'var(--plum-400)').attr('stroke-width', 4).attr('stroke-linecap', 'round');
+  g.append('circle').attr('cx', (r) => x(r.Index_now)).attr('r', 5).attr('fill', 'var(--panel)').attr('stroke', 'var(--muted)').attr('stroke-width', 2);
+  g.append('circle').attr('cx', (r) => x(r.Index_new ?? r.Index_now)).attr('r', 5.5).attr('fill', (r) => r.Change_pct < 0 ? 'var(--gold)' : r.Change_pct > 0 ? 'var(--plum)' : 'var(--muted)');
+  g.append('text').attr('class', 'lbl-strong').attr('x', (r) => Math.max(x(r.Index_new ?? r.Index_now), x(r.Index_now)) + 10).attr('dy', '0.35em').text((r) => fmt.n(r.Index_new ?? r.Index_now, 1));
+}
+/* Fresmart / competitor median x 100 per KVI and survey (heatmap) */
+function kviHeat(rs, J, onPick) {
+  const H = J.idx_hist || {}, ds = J.dates.map((d) => d3.utcFormat('%d %b')(d));
+  const tone = (v) => v == null ? '' : v < 100 ? `background:color-mix(in srgb, var(--ok) ${Math.round(Math.min(1, (100 - v) / 25) * 55 + 6)}%, transparent)`
+    : `background:color-mix(in srgb, var(--bad) ${Math.round(Math.min(1, (v - 100) / 15) * 55 + 8)}%, transparent)`;
+  const last = (r) => { const a = H[r.Code] || []; for (let i = a.length - 1; i >= 0; i--) if (a[i] != null) return a[i]; return null; };
+  const rows = rs.filter((r) => H[r.Code]).sort((a, b) => (last(a) ?? 999) - (last(b) ?? 999));
+  if (!rows.length) return el('p', { class: 'note' }, 'No survey history for these KVIs.');
+  const t = el('table', { class: 't kvi-heat' }, el('thead', {}, el('tr', {}, el('th', { class: 'kh-name' }, 'KVI'), ds.map((d) => el('th', { class: 'num' }, d)), el('th', { class: 'num kh-rec' }, 'Recommended'))),
+    el('tbody', {}, rows.map((r) => el('tr', { class: 'click', onclick: () => onPick(r) }, el('td', { class: 'kh-name', title: r.Article }, r.Article),
+      (H[r.Code] || []).map((v) => el('td', { class: 'num', style: tone(v) }, v == null ? '' : fmt.n(v, 0))),
+      el('td', { class: 'num kh-rec', style: tone(r.Index_new) }, r.Index_new == null ? '–' : el('b', {}, fmt.n(r.Index_new, 0)))))));
+  const tb = el('div', { class: 'tablebox' }, t);
+  requestAnimationFrame(() => { tb.scrollLeft = tb.scrollWidth; });   // open on the latest weeks
+  return el('div', { style: 'display:grid;gap:8px' }, tb,
+    el('div', { class: 'legend' }, el('span', {}, el('i', { style: 'background:color-mix(in srgb, var(--ok) 55%, transparent)' }), 'cheaper than the median'), el('span', {}, el('i', { style: 'background:color-mix(in srgb, var(--bad) 50%, transparent)' }), 'dearer than the median'),
+      el('span', {}, 'Fresmart’s chain price that week (its till price; the surveyed Cuca price before sales data arrive) / competitor median × 100, per weekly survey; blank = no same-article competitor price. Sorted by the latest week.')));
+}
 function kviHistory(r, J) {
   const h = J.hist[r.Code]; const box = el('div', { class: 'chart' }), wrap = el('div', { style: 'display:grid;gap:12px' });
   if (!h) return el('p', { class: 'note' }, 'No competitor history for this KVI.');
@@ -1464,6 +1544,7 @@ V.kvi = () => {
   const out = el('div', { style: 'display:grid;gap:18px' }, el('div', { class: 'loading' }, 'Loading the KVI competitor data…'));
   const head_ = head('KVI', 'KVI competitor prices', 'Competitor prices for Fresmart’s KVIs from the weekly shopping reports, a model trained on them and Fresmart’s sales, and the best price for each KVI. Add each new week with the upload.');
   const deep = new URLSearchParams(location.search).get('kvi'); if (deep) KV.code = deep;   // ?kvi=<code> opens one KVI
+  const vw = new URLSearchParams(location.search).get('kviview'); if (['table', 'chart', 'heat'].includes(vw)) KV.view = vw;   // ?kviview=chart|heat
   function draw() {
     const J = KVI;
     if (!J) { out.replaceChildren(card('No KVI data yet', '', el('p', { class: 'note' }, 'Run scripts/kvi_competitor_model.py, or upload a weekly KVI report below.'), kviUpload(() => draw()))); return; }
@@ -1483,6 +1564,14 @@ V.kvi = () => {
       { name: 'Fresmart price index', values: J.market_index, color: 'var(--plum)', width: 3 }], yfmt: (v) => v == null ? '–' : fmt.n(v, 1), h: 240 }));
     const first = J.market_index.find((v) => v != null), last = [...J.market_index].reverse().find((v) => v != null);
     const idxCard = card(`Fresmart is ${fmt.n(100 - last, 1)}% below the market median on KVIs`, `Each weekly survey: geometric mean of Fresmart’s surveyed price / competitor median, same article only. ${fmt.n(first, 1)} on ${fmt.date(J.dates[0])} → ${fmt.n(last, 1)} on ${fmt.date(J.dates[J.dates.length - 1])}.`, idxBox);
+    const L = J.level || { market: [], fresmart: [] }, lm = L.market[L.market.length - 1], lf = L.fresmart[L.fresmart.length - 1];
+    const mvBox = el('div', { class: 'chart' });
+    requestAnimationFrame(() => lineChart(mvBox, { dates: J.dates, series: [{ name: 'Start = 100', values: J.dates.map(() => 100), color: 'var(--plum-200)', width: 1.5, dash: '4 4' },
+      { name: 'Competitors (median price)', values: L.market, color: 'var(--navy)', width: 3 }, { name: 'Fresmart (surveyed price)', values: L.fresmart, color: 'var(--plum)', width: 3 }],
+      yfmt: (v) => v == null ? '–' : fmt.n(v, 1), h: 240 }));
+    const moveCard = card(`Competitors raised KVI prices ${fmt.pct(lm - 100, 1)} since ${fmt.date(J.dates[0])}; Fresmart ${fmt.pct(lf - 100, 1)}`,
+      'Price level, first survey = 100: chain-linked geometric mean of week-to-week price changes, same articles in both weeks, promotions and other brands left out.',
+      mvBox, el('div', { class: 'legend' }, el('span', {}, el('i', { style: 'background:var(--navy)' }), 'Competitors (median of the stores)'), el('span', {}, el('i', { style: 'background:var(--plum)' }), 'Fresmart (surveyed at Cuca)')));
     const p = (v) => v == null ? '–' : v < 0.001 ? '< 0.001' : fmt.n(v, 3);
     const modelCard = card('What the model learned', `Trained on ${fmt.n(Md.kvis)} KVIs × ${fmt.n(Md.weeks)} weeks (${fmt.n(Md.rows)} rows), Fresmart sales to ${J.sales_to}. Retrained after every upload.`,
       el('div', { class: 'kv-list' },
@@ -1492,37 +1581,51 @@ V.kvi = () => {
         el('div', {}, el('b', {}, 'Limits. '), `Shelf price at most the competitor median${J.limits.cap_pct ? ` + ${fmt.n(J.limits.cap_pct)}%` : ''}; rise at most +${fmt.n(J.limits.max_rise_pct)}% a KVI; never below cost or the Sakidila floor; total KVI units fall at most ${fmt.n(J.limits.unit_loss_max_pct)}%. Own price sensitivity from the 3-year model.`)));
     // table
     const groups = [...new Set(items.map((r) => r.MainGroup))].sort();
-    const q = el('input', { class: 'inp grow', type: 'search', placeholder: 'Find a KVI by name or code', value: KV.q, oninput: (e) => { KV.q = e.target.value; tbl.update(rows()); } });
+    const q = el('input', { class: 'inp grow', type: 'search', placeholder: 'Find a KVI by name or code', value: KV.q, oninput: (e) => { KV.q = e.target.value; tbl.update(rows()); drawView(); } });
     const rows = () => items.filter((r) => (!KV.group || r.MainGroup === KV.group) && (!KV.q || r.Article.toLowerCase().includes(KV.q.toLowerCase()) || r.Code.includes(KV.q)));
     const chips = el('div', { class: 'chips' }, ['', ...groups].map((g) => el('button', { class: 'chip', 'aria-pressed': String(KV.group === g), onclick: () => { KV.group = g; kviSave(); draw(); } }, g || 'All groups')));
     const detail = el('div', {});
     const pick = (r) => { KV.code = r.Code; kviSave(); showDetail(r); document.querySelectorAll('.kvi-tbl tr[data-key]').forEach((t) => t.classList.toggle('hi', t.dataset.key === r.Code)); detail.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
     const dec = (r) => { const d = r.Decision || '';
-      const [t, tone] = /review/.test(d) ? ['Review', 'warn'] : /rule/.test(d) ? ['Cut to median', 'gold'] : /median/.test(d) ? ['At median', 'plum'] : /max rise/.test(d) ? [`Max +${fmt.n(KVI.limits.max_rise_pct)}%`, 'plum']
+      const [t, tone] = /Sakidila/.test(d) ? ['Sakidila floor', 'gold'] : /review/.test(d) ? ['Review', 'warn'] : /cut to the median/.test(d) ? ['Cut to median', 'gold'] : /median/.test(d) ? ['At median', 'plum']
+        : /unit-loss|overstock|supply|not on shelf/.test(d) ? ['Rule: hold', ''] : /max rise/.test(d) ? [`Max +${fmt.n(KVI.limits.max_rise_pct)}%`, 'plum']
         : /^hold:/.test(d) ? ['No data', ''] : /^hold/.test(d) ? ['Hold', ''] : ['Best GP', 'ok'];
       const e = pill(t, tone); e.title = d; return e; };
     const tbl = dataTable({ rowKey: (r) => r.Code, onRow: pick, hi: (r) => r.Code === KV.code, sort: { k: 'GP_gain_USD', dir: -1 }, rows: rows(),
-      groups: [['KVI', 2, 0], ['Today, with competitors', 4, 1], ['Recommended', 5, 3], ['', 1, 4]],
+      groups: [['KVI', 2, 0], ['Today, with competitors', 3, 1], ['Recommended', 4, 3], ['', 2, 4]],
       cols: [
         { key: 'Code', h: 'Code' }, { key: 'Article', h: 'Article', cls: 'kvi-name' },
         { key: 'Shelf_Price_Kz', h: 'Shelf', num: true, f: (r) => fmt.n(r.Shelf_Price_Kz, 0) },
         { key: 'Comp_Median_Kz', h: 'Median', num: true, f: (r) => fmt.n(r.Comp_Median_Kz, 0) },
-        { key: 'Comp_Min_Kz', h: 'Cheapest', num: true, f: (r) => fmt.n(r.Comp_Min_Kz, 0) },
         { key: 'Index_now', h: 'Index', num: true, f: (r) => r.Index_now == null ? '–' : el('span', { class: kviTone(r.Index_now) }, fmt.n(r.Index_now, 1)) },
         { key: 'Change_pct', h: 'Change', num: true, f: (r) => r.Change_pct == null ? '–' : chgPill(+r.Change_pct.toFixed(1)) },
-        { key: 'New_Shelf_Price_Kz', h: 'New shelf', num: true, f: (r) => fmt.n(r.New_Shelf_Price_Kz, 0) },
         { key: 'Index_new', h: 'New index', num: true, f: (r) => r.Index_new == null ? '–' : el('span', { class: kviTone(r.Index_new) }, fmt.n(r.Index_new, 1)) },
         { key: 'Units_chg_pct', h: 'Units', num: true, f: (r) => fmt.pct(r.Units_chg_pct, 1) },
         { key: 'GP_gain_USD', h: 'GP/yr', num: true, f: (r) => r.GP_gain_USD == null ? '–' : el('span', { class: r.GP_gain_USD < 0 ? 'down' : '' }, fmt.usdSigned(r.GP_gain_USD)) },
-        { key: 'Decision', h: 'Why', f: dec, sortv: (r) => dec(r).textContent }] });
+        { key: 'Decision', h: 'Why', f: dec, sortv: (r) => dec(r).textContent },
+        { key: 'Plan', h: 'In plan', num: true, sortv: (r) => (BY_CODE.get(r.Code) || {}).chg, f: (r) => { const s = BY_CODE.get(r.Code); if (!s) return el('span', { class: 'muted', title: 'not in this studio selection' }, '–');
+          const e = chgPill(+(+s.chg).toFixed(1)); e.title = `Final price after rounding to Fresmart endings: ${fmt.kz(s.price)} → ${fmt.kz(s.chg ? s.new_price : s.price)} per ${s.uom || 'sales pack'} · ${s.wave}`; return e; } }] });
     tbl.classList.add('kvi-tbl');
+    const viewBox = el('div', { style: 'min-width:0' });
+    const viewSeg = el('div', { class: 'seg', role: 'group', 'aria-label': 'View' }, [['table', 'Table'], ['chart', 'Now vs recommended'], ['heat', 'History']].map(([k, label]) =>
+      el('button', { 'aria-pressed': String(KV.view === k), onclick: (e) => { KV.view = k; kviSave(); viewSeg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); drawView(); } }, label)));
     const dl = el('button', { class: 'btn', onclick: () => csvDownload(`Fresmart_KVI_best_prices_${J.latest_survey.replace(/ /g, '-')}.csv`,
       [['Code', 'Code'], ['Article', 'Article'], ['MainGroup', 'MainGroup'], ['SubGroup', 'SubGroup'], ['Shelf price Kz', 'Shelf_Price_Kz'], ['Cost Kz', 'Cost_Kz'], ['Competitor median Kz', 'Comp_Median_Kz'],
         ['Cheapest competitor Kz', 'Comp_Min_Kz'], ['Index now', 'Index_now'], ['Change %', 'Change_pct'], ['New shelf price Kz', 'New_Shelf_Price_Kz'], ['Index new', 'Index_new'], ['Units change %', 'Units_chg_pct'],
         ['GP gain $/yr', 'GP_gain_USD'], ['GP gain cautious $/yr', 'GP_gain_cautious_USD'], ['Margin now %', 'Margin_now_pct'], ['Margin new %', 'Margin_new_pct'], ['Decision', 'Decision']], rows()) }, '↧ Download CSV');
     const tableCard = el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Best price for each KVI'),
-      el('p', { class: 'sub' }, `${priced.length} KVIs priced from the ${J.latest_survey} survey. Index = Fresmart shelf price / competitor median × 100 (red above 100). Click a KVI for its competitor history.`))),
-      el('div', { class: 'toolbar' }, q, dl), chips, tbl);
+      el('p', { class: 'sub' }, `${priced.length} KVIs priced from the ${J.latest_survey} survey. Prices per till unit, as in the competitor report. Index = Fresmart price / competitor median × 100 (red above 100). In plan = the final change in the price plan after rounding to Fresmart endings. Click a KVI for its competitor history.`))),
+      el('div', { class: 'toolbar' }, q, viewSeg, dl), chips, viewBox);
+    function drawView() {
+      const rs = rows();
+      if (KV.view === 'chart') {
+        const top = rs.filter((r) => r.Index_now != null).sort((a, b) => Math.abs(b.GP_gain_USD || 0) - Math.abs(a.GP_gain_USD || 0)).slice(0, 40).sort((a, b) => a.Index_now - b.Index_now);
+        const fig = el('div', { class: 'chart' });
+        viewBox.replaceChildren(el('p', { class: 'note' }, `Price index today (hollow) → recommended (filled) for the ${top.length} KVIs with the biggest GP effect${rs.length > top.length ? ` of ${rs.length}` : ''}. Green band = cheaper than the market median. Click a KVI for its history.`), fig);
+        requestAnimationFrame(() => kviDumbbell(fig, top, pick));
+      } else if (KV.view === 'heat') viewBox.replaceChildren(kviHeat(rs, J, pick));
+      else viewBox.replaceChildren(tbl);
+    }
     function showDetail(r) {
       detail.replaceChildren(el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, r.Article),
         el('p', { class: 'sub' }, `${r.Code} · ${r.MainGroup} › ${r.SubGroup}`)), el('div', { class: 'toolbar' }, BY_CODE.has(r.Code) ? el('button', { class: 'btn', onclick: () => openSku(r.Code) }, 'Article detail') : null,
@@ -1533,10 +1636,13 @@ V.kvi = () => {
           kpi('GP gain a year', fmt.usdSigned(r.GP_gain_USD), `cautious ${fmt.usdSigned(r.GP_gain_cautious_USD)} · units ${fmt.pct(r.Units_chg_pct, 1)}`),
           kpi('Margin', `${fmt.n(r.Margin_now_pct, 1)}% → ${fmt.n(r.Margin_new_pct, 1)}%`, `after IVA · cost ${fmt.n(r.Cost_Kz, 0)} Kz`, r.Margin_now_pct < 0 ? 'down' : ''),
           kpi('Price sensitivity', fmt.n(r.Elasticity_3y, 2), `own (3-year) · gap ${fmt.n(r.Gap_sens, 2)} · ${r.Confidence || '–'} confidence`)),
-        el('p', { class: 'note' }, `Why: ${r.Decision || '–'}.`), kviHistory(r, J)));
+        (() => { const s = BY_CODE.get(r.Code); return el('p', { class: 'note' }, `Why: ${r.Decision || '–'}.`, s ? ` In the price plan: ${fmt.kz(s.price)} → ${fmt.kz(s.chg ? s.new_price : s.price)} per sales pack (${fmt.pct(+s.chg, 1)}, ${s.wave}).` : ' Not in this studio selection.'); })(), kviHistory(r, J)));
     }
     const cur = KV.code && items.find((r) => r.Code === KV.code); if (cur) showDetail(cur);
-    out.replaceChildren(kp, el('div', { class: 'grid-2' }, idxCard, modelCard), card('Weekly KVI report', 'Each upload is cleaned like the history (promotions, other brands, pack prices and outliers flagged), added to it, and the model is retrained.', kviUpload(() => draw())),
+    drawView();
+    out.replaceChildren(kp, el('div', { class: 'grid-2' }, idxCard, moveCard), el('div', { class: 'grid-2' }, modelCard,
+      card('Weekly KVI report', 'Each upload is cleaned like the history (promotions, other brands, pack prices and outliers flagged), added to it, and the model is retrained.', kviUpload(() => draw()))),
+      card('Price plan', `The KVI prices go into the whole price plan (Recommended and Final price): ${fmt.n(J.limits.max_rise_pct)}% rise limit and the competitor median hold there too; price order with like articles and the 60% SubGroup limit can hold a KVI back (shown as “In plan”).`, kviPlan()),
       tableCard, detail,
       el('p', { class: 'note' }, `Data built ${J.generated}. Prices with IVA. GP after IVA over 52 weeks, $ at ${FX} Kz. Like-article families are priced one by one here; check the family on Today’s price before changing shelf prices.`));
   }

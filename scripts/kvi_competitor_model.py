@@ -28,6 +28,8 @@ UNIT_LOSS_MAX = 0.03                               # total KVI units may fall at
 SCALE_SPREAD = 0.15          # (q75-q25)/median of the till/report ratio above this = units don't line up
 TEST_WEEKS = 4
 OUT_X = "analysis/competitors/kvi_price_model.xlsx"
+import json as _json
+SCARCITY = set(_json.loads(open("analysis/pilot/optimisation_config_sweetspot.json", encoding="utf-8").read())["scarcity_skus"])
 
 # ---------- 1. competitor prices per KVI-week ----------
 k = pd.read_parquet("clean/competitors/kvi_prices.parquet")
@@ -70,6 +72,10 @@ g["Gap"] = np.log(g.Price_KZ / g.Comp_Unit)
 o = pd.read_parquet("clean/allsku/optimal_prices.parquet")
 o["Code"] = o.Code.astype(str)
 o = o.set_index("Code")
+if "KVI_Gap" in o:          # the main plan adds this model's gap effect to KVIs' price sensitivity: take it out again
+    kg = o.KVI_Gap.fillna(0)
+    for c_ in ["Elasticity", "Rise", "Cut", "Cautious"]:
+        o[c_] = o[c_] - kg
 g = g.merge(o[["Elasticity", "Rise", "Cut", "Confidence"]], left_on="Code", right_index=True, how="left")
 g = g.merge(meta[["MainGroup", "SubGroup"]], left_on="Code", right_index=True, how="left")
 
@@ -207,11 +213,16 @@ for code in sorted(set(d.Code) | set(last.index)):
     g0 = np.log(SP / L.Comp_Unit)
     rec.update(Comp_Median_Kz=L.Comp_Unit, Comp_Min_Kz=L.Comp_Min_Unit, Survey_Week=L.Week, Index_now=SP / L.Comp_Unit * 100)
     up = MAX_RISE if r.Confidence != "Low" else min(MAX_RISE, LOW_RISE)
-    floor = max(C / P - 1, r.Floor_Min_Chg if r.Floor_Min_Chg == r.Floor_Min_Chg else -1)   # never below cost / Sakidila floor
+    fl = r.Floor_Min_Chg if r.Floor_Min_Chg == r.Floor_Min_Chg else np.nan
+    floor = max(C / P - 1, fl if fl == fl else -1)    # never below cost / the Sakidila +5% floor
     lo = max(floor, -MAX_CUT)
     note = ""
-    if lo > up:
-        opts, note = np.array([up]), "below cost/Sakidila floor: max rise, still below it - review"
+    if fl == fl and fl > 0:                           # below Sakidila +5%: the rise to the floor is a business rule (as in the main plan)
+        req = float(np.ceil(fl * 100 - 1e-6) / 100)
+        opts = np.array([req])
+        note = "Sakidila +5% floor (business rule)" + (f", above the +{MAX_RISE * 100:.0f}% KVI limit" if req > up + 1e-9 else "") +                (", above the market median - review" if req > cap + 1e-9 else "")
+    elif lo > up:
+        opts, note = np.array([up]), "below cost: max rise, still below cost - review"
     elif cap < lo and lo <= -MAX_CUT + 1e-9:          # reaching the median needs a cut deeper than MAX_CUT
         opts, note = np.array([0.0]), f"{(1 / (1 + cap) - 1) * 100:.0f}% above the median, needs a cut over {MAX_CUT * 100:.0f}%: held - review (check pack size / competitor match)"
     elif cap < lo:
@@ -223,15 +234,33 @@ for code in sorted(set(d.Code) | set(last.index)):
             note = "above market: cut to the median (rule)"
     if opts.min() <= 0 <= opts.max():
         opts = np.unique(np.r_[opts, 0.0])
+    # the main plan's other rules: not on shelf -> hold; supply at risk -> no cut; overstock or a >= 15% rise in 26 weeks -> no rise
+    rules = []
+    if not bool(r.get("in_scope", True)):
+        opts, rules = np.array([0.0]), ["not on shelf / no stock: held"]
+    else:
+        if bool(r.get("Supply_Risk", False)) and (opts < 0).any():
+            opts, rules = opts[opts >= 0] if (opts >= 0).any() else np.array([0.0]), rules + ["supply at risk: no cut"]
+        if (bool(r.get("Overstock", False)) or (r.get("Repriced_26w_%", 0) or 0) >= 15) and (opts > 0).any() and not (fl == fl and fl > 0):
+            opts, rules = opts[opts <= 0] if (opts <= 0).any() else np.array([0.0]), rules + ["overstock or recent big rise: no rise"]
+    rule_txt = "; ".join(rules)
 
-    def units(x, k=1.0, r=r, gg=gg, g0=g0, B=B):
+    def units(x, k=1.0, r=r, gg=gg, g0=g0, B=B):  # noqa: E306
         x = np.asarray(x, float)
         own = np.where(x > 0, (1 + x) ** (k * r.Rise), (1 + x) ** (k * r.Cut))
         gap = np.exp(k * (gg.g1 * np.log1p(x) + gg.g2 * (np.maximum(g0 + np.log1p(x), 0) - max(g0, 0))))
         return B * own * gap
+    # the main plan's unit-loss limit per article: 10% class A, 15% others (15% on scarcity lines); cautious case for Low confidence
+    vcap = 0.15 if code in SCARCITY else (0.10 if r.get("ABC") == "A" else 0.15)
+    kc = 1.5 if r.Confidence == "Low" else 1.0
+    okv = (units(opts, kc) / units([0.0], kc)[0] - 1 >= -vcap - 1e-9) | (opts <= 0)
+    if not okv.all() and not (fl == fl and fl > 0):
+        opts = opts[okv] if okv.any() else np.array([0.0])
+        if len(opts) and opts.max() <= 0 and not rule_txt:
+            rule_txt = f"unit-loss limit ({vcap * 100:.0f}% a year): no rise"
     u = units(opts)
     items.append(dict(rec=rec, opts=opts, u=u, gp=u * (P * (1 + opts) - C), u0=units([0.0])[0], gp0=units([0.0])[0] * (P - C),
-                      units=units, note=note, cap=cap, up=up, P=P, C=C, SP=SP, L=L))
+                      units=units, note=note, rules=rule_txt, cap=cap, up=up, P=P, C=C, SP=SP, L=L))
     out.append(rec)
 
 
@@ -271,7 +300,7 @@ if units_chg(ch) < -UNIT_LOSS_MAX:                 # total KVI units may fall at
 for it, j in zip(items, ch):
     rec, best, units, P, C, SP, L = it["rec"], it["opts"][j], it["units"], it["P"], it["C"], it["SP"], it["L"]
     u1 = it["u"][j]
-    tag = it["note"] or ("capped at market median" if best > 0 and abs(best - it["cap"]) < 0.003 and it["cap"] <= it["up"]
+    tag = (it["rules"] if it["rules"] and abs(best) < 1e-9 else "") or it["note"] or ("capped at market median" if best > 0 and abs(best - it["cap"]) < 0.003 and it["cap"] <= it["up"]
                          else "max rise" if best > 0 and abs(best - it["up"]) < 1e-9 else "")
     rec.update(Change_pct=best * 100, New_Shelf_Price_Kz=SP * (1 + best), Index_new=SP * (1 + best) / L.Comp_Unit * 100,
                Units_52w_now=it["u0"], Units_52w_new=u1, Units_chg_pct=(u1 / it["u0"] - 1) * 100,
@@ -347,6 +376,34 @@ mkt = []                                             # Fresmart (report) vs mark
 for x in dates:
     z = kk[kk.D == x].groupby("Code").agg(med=("Price_Clean_Kz", "median"), fm=("Fresmart_Price_Kz", "first")).dropna()
     mkt.append(rnd(np.exp(np.log(z.fm / z.med).mean()) * 100, 1) if len(z) else None)
+# price movement since the first survey: chain-linked Jevons (same articles in both surveys), market median vs Fresmart
+lv_m, lv_f, n_pairs = [100.0], [100.0], [None]
+pm = kk.groupby(["Code", "D"]).Price_Clean_Kz.median().unstack()
+pf = k.assign(D=k.Survey_Date.dt.normalize()).groupby(["Code", "D"]).Fresmart_Price_Kz.first().unstack()
+for a_, b_ in zip(dates[:-1], dates[1:]):
+    a_, b_ = pd.Timestamp(a_), pd.Timestamp(b_)
+    both = pm[[a_, b_]].dropna() if a_ in pm and b_ in pm else pd.DataFrame()
+    bf = pf[[a_, b_]].dropna() if a_ in pf and b_ in pf else pd.DataFrame()
+    bf = bf[bf.index.isin(both.index)]
+    lv_m.append(lv_m[-1] * (np.exp(np.log(both[b_] / both[a_]).mean()) if len(both) else 1.0))
+    lv_f.append(lv_f[-1] * (np.exp(np.log(bf[b_] / bf[a_]).mean()) if len(bf) else 1.0))
+    n_pairs.append(int(len(bf)))
+level = {"market": [rnd(v, 2) for v in lv_m], "fresmart": [rnd(v, 2) for v in lv_f], "pairs": n_pairs}
+# Fresmart index vs the median per KVI and survey (history heatmap)
+# Fresmart's chain till price (this article's unit scale) / competitor median; the surveyed Cuca price where no sales week yet
+till = g[g.Unit_OK.fillna(False).astype(bool) & ~g.Comp_Carried & g.Comp_Unit.notna() & (g.Price_KZ > 0)]
+till = (till.Price_KZ / till.Comp_Unit * 100).groupby([till.Code, till.Week]).first()
+idx_hist = {}
+for code_ in pm.index:
+    row = []
+    for x in dates:
+        x = pd.Timestamp(x); wk_ = x - pd.Timedelta(days=x.weekday())
+        v = till.get((code_, wk_), np.nan)
+        if not v == v and code_ in pf.index:
+            v = pf.loc[code_].get(x, np.nan) / pm.loc[code_].get(x, np.nan) * 100
+        row.append(rnd(v, 1))
+    if sum(v is not None for v in row) >= 3:
+        idx_hist[code_] = row
 cols = ["Code", "Article", "MainGroup", "SubGroup", "Shelf_Price_Kz", "Cost_Kz", "Comp_Median_Kz", "Comp_Min_Kz", "Index_now",
         "Change_pct", "New_Shelf_Price_Kz", "Index_new", "Units_chg_pct", "GP_52w_now_USD", "GP_gain_USD", "GP_gain_cautious_USD",
         "Margin_now_pct", "Margin_new_pct", "Gap_sens", "Elasticity_3y", "Confidence", "Decision", "In_model"]
@@ -363,7 +420,7 @@ studio = {"generated": _dt.now().strftime("%d %b %Y %H:%M"), "dates": [pd.Timest
                     "wape4_without": rnd(T4["Without competitor prices"], 1), "wape4_with": rnd(T4["With competitor prices"], 1),
                     "test_weeks": TEST_WEEKS, "lam": rnd(lam, 4)},
           "summary": {k_: (v_.item() if hasattr(v_, "item") else v_) for k_, v_ in summary.values},
-          "columns": cols, "rows": rows, "hist": hist}
+          "columns": cols, "rows": rows, "hist": hist, "level": level, "idx_hist": idx_hist}
 with open("dashboard/studio/data/kvi.json", "w", encoding="utf-8") as fh:
     json.dump(studio, fh, separators=(",", ":"), default=str)
 print("written dashboard/studio/data/kvi.json")
