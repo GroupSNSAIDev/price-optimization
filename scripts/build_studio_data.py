@@ -73,7 +73,49 @@ def price_list():
     pl["Role"] = pl.Code.map(sel.Role)
     pl["Import_Basis"] = pl.Code.map(sel.Import_Basis)
     pl["Price_Record"] = pl.Code.map(sel.Last_Price_Record).astype(str).str[:10]
-    return pl.reset_index(drop=True)
+    return pd.concat([pl, active_imports(set(pl.Code))], ignore_index=True)
+
+
+_AI = None
+
+
+def active_imports(have):
+    """every ACTIVE imported article in the article master (PurchaseType Import), added to the selection: those in the plan
+    with the plan's own rows (prices, recommendation, effects), the rest (no sales in the plan's window) listed with their
+    last shelf price and 'not priced'. Sales unit from the article master (KG = sold by weight: the studio's 'SOPH')."""
+    global _AI
+    if _AI is None:
+        import pilot_recommend as R
+        m = pd.read_parquet(ROOT / "checkpoints" / "dim_article_master.parquet")
+        m["Code"] = m.ArticalCode.astype(str).str.lstrip("0")
+        m = m.drop_duplicates("Code")
+        ai = m[(m.Active_status == "ACTIVE") & (m.PurchaseType == "Import")]
+        full = pd.read_parquet(CL / "price_list.parquet")
+        inplan = full[full.Code.isin(ai.Code)].copy()
+        inplan["Role"], inplan["Import_Basis"], inplan["Price_Record"] = "Import", "Article master", ""
+        inplan["Plan_Shelf_Price_KZ"], inplan["Elasticity_Plan"] = inplan.Shelf_Price_KZ, inplan.Elasticity
+        rest = ai[~ai.Code.isin(full.Code)]
+        sp, _ = R.shelf_prices(list(rest.Code))
+        stub = pd.DataFrame({"Code": rest.Code.values, "Name": rest.ArticalName.values, "MainGroup": rest.MainGroup.values, "SubGroup": rest.SubGroup.values,
+                             "ShortDesc": rest.Category.fillna("Other").values, "Brand": rest.BRAND_DESCR.values})
+        stub["Segment"], stub["Insight"], stub["Wave"], stub["Role"], stub["Import_Basis"] = "No sales", "No sales", "Hold", "Import", "Article master"
+        stub["in_scope"] = False
+        stub["Shelf_Price_KZ"] = stub.Code.map(sp.Shelf_Price_KZ)
+        stub["New_Shelf_Price_KZ"] = stub.Shelf_Price_KZ
+        stub["Stores_Priced"] = stub.Code.map(sp.Stores_Priced)
+        stub["Price_Record"] = stub.Code.map(sp.Last_Price_Record).astype(str).str[:10].replace("NaT", "")
+        for c in ["Final_Change_%", "Change_%", "GP_gain_52w_$", "GP_gain_52w_cautious_$", "Units_chg_%", "Rule_FAILs", "Rule_FLAGs", "Revenue_USD", "Base_52w"]:
+            stub[c] = 0.0
+        stub["Reason"] = "No sales in the last 12 months: not priced (the model needs sales to recommend a price)"
+        _AI = (pd.concat([inplan, stub], ignore_index=True), m.set_index("Code")[["PurchaseType", "SalesUOM"]])
+    rows, master = _AI
+    rows = rows[~rows.Code.isin(have)].copy()
+    return rows
+
+
+def master_uom():
+    active_imports(set())
+    return _AI[1]
 
 
 def rec(df):
@@ -104,6 +146,9 @@ def skus():
     if SELECTION:
         d["role"], d["imp"], d["price_date"], d["plan_price"] = pl.Role, pl.Import_Basis, pl.Price_Record, pl.Plan_Shelf_Price_KZ
         d["e_plan"] = pl.Elasticity_Plan
+        mu = master_uom()
+        d["pt"] = pl.Code.map(mu.PurchaseType)                                  # article master: Import / Local
+        d["suom"] = pl.Code.map(mu.SalesUOM).fillna("").str.upper()            # article master sales unit (KG = by weight)
     d["gp_now"] = d.gp_now.where(d.units > 0)
     num = d.select_dtypes("number").columns
     d[num] = d[num].replace([np.inf, -np.inf], np.nan).round(4)
@@ -310,7 +355,7 @@ def selection_meta(m):
     m["by_group"] = rec(bg.sort_values("GP_gain_52w", ascending=False))
     codes = set(pl.Code)
     m["stock_skus"] = [r for r in m["stock_skus"] if str(r.get("Code")) in codes]
-    m["selection"] = {"label": "KVIs (imported + benchmark local), imported Fast and Medium movers", "skus": int(len(pl)), "roles": {k: int(v) for k, v in pl.groupby("Role").size().items()},
+    m["selection"] = {"label": "KVIs, Fast and Medium movers, and every ACTIVE imported article", "skus": int(len(pl)), "roles": {k: int(v) for k, v in pl.groupby("Role").size().items()},
                       "reprice": int((pl.Wave == "Re-price").sum()), "price_date": "26-28 Nov 2026", "plan_price_date": "26 Nov 2026",
                       "elasticity_date": "sales to 22 Nov 2026"}
 

@@ -60,11 +60,12 @@ const svgIcon = (name) => { const s = document.createElementNS('http://www.w3.or
 // ---------------------------------------------------------------- state
 let M, SKUS, BY_CODE, WEEKLY, FLAGS, WSKU = null, ALL_SKUS = null;
 /* article set picked in the sidebar: the whole studio shows only these articles (BY_CODE keeps all, for look-ups) */
-const SETS = [['all', 'All articles'], ['kvi', 'KVIs'], ['power', 'Power SKUs (Fast movers)'], ['soph', 'SOPH Import'], ['import', 'Import'], ['local', 'Local']];
+const SETS = [['all', 'All articles'], ['kvi', 'KVIs'], ['power', 'Power SKUs (Fast movers)'], ['soph', 'SOPH Import (per KG)'], ['import', 'Import'], ['local', 'Local']];
 let SETK = (() => { try { const v = JSON.parse(localStorage.getItem('fps-set')); return SETS.some(([k]) => k === v) ? v : 'all'; } catch (e) { return 'all'; } })();
-const isSoph = (s) => /(^|[^A-Z])SOPH([^A-Z]|$)/i.test(s.name || '');
+const isImp = (s) => s.pt === 'Import' || (!!s.imp && s.imp !== 'Local');   // article master purchase type (or the selection's import check)
+const isSoph = (s) => isImp(s) && s.suom === 'KG';                            // SOPH = imported and sold by weight (sales unit KG)
 const inSet = (s, k = SETK) => k === 'all' || (k === 'kvi' && s.role === 'KVI') || (k === 'power' && s.role === 'Fast mover') || (k === 'soph' && isSoph(s))
-  || (k === 'import' && !!s.imp && s.imp !== 'Local' && !isSoph(s)) || (k === 'local' && s.imp === 'Local');
+  || (k === 'import' && isImp(s) && !isSoph(s)) || (k === 'local' && !isImp(s));
 const inSetCode = (code) => { if (SETK === 'all') return true; const s = BY_CODE.get(code); return !!s && inSet(s); };
 function setPicker() {
   SKUS = ALL_SKUS.filter((s) => inSet(s));
