@@ -1447,7 +1447,7 @@ function kviUpload(onDone) {
   const zone = el('div', { class: 'drop kvi-drop', role: 'button', tabindex: '0', onclick: () => file.click(), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); file.click(); } },
     ondragover: (e) => { e.preventDefault(); zone.classList.add('over'); }, ondragleave: () => zone.classList.remove('over'),
     ondrop: (e) => { e.preventDefault(); zone.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) send(f); } },
-  el('b', {}, '⬆ Upload this week’s KVI report'), el('span', { class: 'note' }, 'Drop the .xlsx here or click to choose it. Same format as the weekly “Controlo Shopping Diário” (sheet Rosto). The survey date comes from the file name (dd.mm.yyyy); if it has none, you pick it.'));
+  el('b', {}, '⬆ Upload this week’s competitor file'), el('span', { class: 'note' }, 'Drop the .xlsx here or click to choose it: the weekly Competitor Benchmarking 3.1.1-A (sheet “Price Benchmark”) or the Controlo Shopping report (sheet “Rosto”). The survey date comes from the file name or the benchmark date; if neither has it, you pick it.'));
   let busy = false;
   function askDate(f, j) {   // the file name has no survey date: confirm it (the sheet's own date row is often day/month swapped)
     const loaded = (j.loaded || []).sort(), lastL = loaded[loaded.length - 1] || '';
@@ -1475,8 +1475,9 @@ function kviUpload(onDone) {
         if (j && j.need_date) { askDate(f, j); return; }
         if (!ok || !j.ok) throw new Error(j.error || 'upload failed');
         const s = j.summary || {};
-        msg.replaceChildren(el('div', { class: 'banner ok' }, el('b', {}, `Week of ${j.survey_date} added`), ` (date from the ${j.date_from}${j.replaced.length ? `; replaced ${j.replaced.join(', ')}` : ''}): ${fmt.n(j.articles)} articles, ${fmt.n(j.stores)} competitor stores, ${fmt.n(j.prices)} prices${j.promo ? `, ${fmt.n(j.promo)} on promotion (left out)` : ''}. `,
-          `Model retrained: ${s['KVIs priced'] ?? '–'} KVIs priced, GP gain ${fmt.usd(s['GP gain likely ($)'])} a year.`));
+        msg.replaceChildren(el('div', { class: 'banner ok' }, el('b', {}, `Week of ${j.survey_date} ${j.replaced.length ? 'updated' : 'added'}`), ` (date from the ${j.date_from}${j.replaced.length ? `; replaced ${j.replaced.join(', ')}` : ''}): ${fmt.n(j.articles)} articles, ${fmt.n(j.stores)} competitor stores, ${fmt.n(j.prices)} prices${j.promo ? `, ${fmt.n(j.promo)} on promotion (left out)` : ''}. `,
+          `Model retrained: ${s['KVIs priced'] ?? '–'} KVIs priced, GP gain ${fmt.usd(s['GP gain likely ($)'])} a year. `,
+          el('button', { class: 'linkbtn', onclick: () => go('kvi') }, 'Best prices and Update the price plan →')));
         KVI_API = null; return kviLoad(true).then(() => onDone && onDone());
       })
       .catch((x) => msg.replaceChildren(el('div', { class: 'banner warn' }, `Could not add ${f.name}: ${x.message}`)))

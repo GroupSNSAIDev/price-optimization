@@ -32,7 +32,8 @@ import import_kvi_reports as kvi  # noqa: E402
 
 RAW = ROOT / "raw" / "kvi_reports"
 MAX_BYTES = 40 * 1024 * 1024
-LOCK = threading.Lock()
+LOCK = threading.Lock()          # uploads / removals (fast: clean-up + KVI model)
+PLAN_LOCK = threading.Lock()     # the price-plan update (slow); an upload never waits for it
 STATE = {"busy": False, "step": ""}
 
 
@@ -105,7 +106,7 @@ def replan():
         PLAN.update(ok=False, error=str(e))
     finally:
         PLAN.update(running=False, step="", finished=datetime.now().strftime("%Y-%m-%d %H:%M"))
-        LOCK.release()
+        PLAN_LOCK.release()
 
 
 def rebuild():
@@ -156,7 +157,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply(400, {"error": "the file is empty or larger than 40 MB"})
             body = self.rfile.read(n)
             if not LOCK.acquire(blocking=False):
-                return self.reply(409, {"error": "another upload is still being processed"})
+                return self.reply(409, {"error": "the previous upload is still being processed (about 30 seconds): try again in a moment"})
             try:
                 STATE.update(busy=True, step="Checking the file")
                 given = self.headers.get("X-Survey-Date")
@@ -169,9 +170,9 @@ class Handler(SimpleHTTPRequestHandler):
                 STATE.update(busy=False, step="")
                 LOCK.release()
         if self.path.startswith("/api/kvi/replan"):
-            if not LOCK.acquire(blocking=False):
-                return self.reply(409, {"error": "an upload or a plan update is already running"})
-            threading.Thread(target=replan, daemon=True).start()     # releases LOCK when done
+            if not PLAN_LOCK.acquire(blocking=False):
+                return self.reply(409, {"error": "the price plan is already being updated"})
+            threading.Thread(target=replan, daemon=True).start()     # releases PLAN_LOCK when done
             return self.reply(202, {"ok": True, "started": True})
         if self.path.startswith("/api/kvi/remove"):
             try:
@@ -182,7 +183,7 @@ class Handler(SimpleHTTPRequestHandler):
             if not name or not f.is_file():
                 return self.reply(404, {"error": f"{name} is not in the KVI folder"})
             if not LOCK.acquire(blocking=False):
-                return self.reply(409, {"error": "another upload is still being processed"})
+                return self.reply(409, {"error": "the previous upload is still being processed (about 30 seconds): try again in a moment"})
             try:
                 STATE.update(busy=True, step="Removing")
                 (RAW / "_removed").mkdir(exist_ok=True)
