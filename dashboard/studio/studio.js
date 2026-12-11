@@ -1038,11 +1038,11 @@ const PER = store.get('period', { from: '', to: '' });
 function loadPW() { return PW !== undefined ? Promise.resolve(PW) : getJSON('data/plan_weekly.json').then((j) => { PW = j; return j; }).catch(() => { PW = null; return null; }); }
 const dayMs = 864e5, iso = (d) => d.toISOString().slice(0, 10), utc = (t) => new Date(t + 'T00:00:00Z');
 function perBounds() { const a = utc(PW.weeks[0]), b = new Date(utc(PW.weeks[PW.weeks.length - 1]).getTime() + 6 * dayMs); return [a, b]; }
-function perFix() {   // default: today (or the forecast start) to 31 Mar 2027; kept inside the forecast
+function perFix() {   // the planning week: today (the planning date) and the 6 days after it, kept inside the forecast; always set
   const [lo, hi] = perBounds(), today = utc(iso(new Date()));
-  let a = PER.from ? utc(PER.from) : (today > lo ? today : lo), b = PER.to ? utc(PER.to) : utc('2027-03-31');
-  if (a < lo) a = lo; if (a > hi) a = hi; if (b > hi) b = hi; if (b < a) b = a;
-  PER.from = iso(a); PER.to = iso(b); store.set('period', PER);
+  let a = today < lo ? lo : today > hi ? new Date(hi.getTime() - 6 * dayMs) : today;
+  const b = new Date(Math.min(a.getTime() + 6 * dayMs, hi.getTime()));
+  PER.from = iso(a); PER.to = iso(b); PER.locked = true; store.set('period', PER);
 }
 function perVals(code) {   // sums over the days of each forecast week that fall inside the period
   const w = PW && PW.skus[code]; if (!w) return { pg: 0, pgc: 0, pun: 0, pu1: 0 };
@@ -1065,13 +1065,13 @@ V.prices = () => {
   const cols = [
     { h: 'Article', key: 'name', f: artCell },
     { h: 'Today', key: 'price', num: 1, f: (r) => fmt.kz(r.price) }, { h: 'Recommended', key: 'new_price', num: 1, f: (r) => r.chg ? el('b', {}, fmt.kz(r.new_price)) : fmt.kz(r.price) },
-    { h: 'Change', key: 'chg', num: 1, f: (r) => chgPill(r.chg) }, { h: 'Units in period', key: 'pu1', num: 1, f: (r) => r.chg && r.pun ? fmt.pct((r.pu1 / r.pun - 1) * 100) : '–' },
+    { h: 'Change', key: 'chg', num: 1, f: (r) => chgPill(r.chg) }, { h: 'Units in the week', key: 'pu1', num: 1, f: (r) => r.chg && r.pun ? fmt.pct((r.pu1 / r.pun - 1) * 100) : '–' },
     { h: 'Margin now → new', key: 'm_now', num: 1, f: (r) => r.m_now == null ? '–' : r.chg ? `${r.m_now.toFixed(1)}% → ${r.m_new.toFixed(1)}%` : `${r.m_now.toFixed(1)}%` },
-    { h: 'Gain in period', key: 'pg', num: 1, f: (r) => Math.abs(r.pg) >= 0.5 ? fmt.usdSigned(r.pg) : '–' },
+    { h: 'Gain in the week', key: 'pg', num: 1, f: (r) => Math.abs(r.pg) >= 0.5 ? fmt.usdSigned(r.pg) : '–' },
   ];
   const table = dataTable({ cols, rows: filt(), sort: { k: 'pg', dir: -1 }, onRow: (r) => openSku(r.code), pageSize: 100,
-    groups: [['Article', 1, 0], ['Today', 1, 2], ['Recommended', 2, 1], ['Effect in the period', 3, 3]] });
-  const refresh = () => { const rs = filt(); table.update(rs); count.textContent = `${fmt.n(rs.length)} articles · their gain ${fmt.usd(d3.sum(rs, (r) => r.pg))} in the period`; };
+    groups: [['Article', 1, 0], ['Today', 1, 2], ['Recommended', 2, 1], ['Effect in the planning week', 3, 3]] });
+  const refresh = () => { const rs = filt(); table.update(rs); count.textContent = `${fmt.n(rs.length)} articles · their gain ${fmt.usd(d3.sum(rs, (r) => r.pg))} in the planning week`; };
   const chip = (key, val, label, n) => { const b = el('button', { class: 'chip', 'aria-pressed': String(PL[key] === val), onclick: () => { PL[key] = val; b.parentElement.querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', 'false')); b.setAttribute('aria-pressed', 'true'); refresh(); } }, label, n != null ? el('span', { class: 'n' }, fmt.n(n)) : null); return b; };
   const sel = (key, label, opts) => el('select', { class: 'sel', 'aria-label': label, onchange: (e) => { PL[key] = e.target.value; refresh(); } }, el('option', { value: '' }, label), opts.map((o) => el('option', { value: o, selected: PL[key] === o || null }, o)));
   const exportBtn = el('button', { class: 'btn', onclick: () => csvDownload(PL.plan === 'custom' ? 'fresmart_recommended_prices_your_plan.csv' : 'fresmart_recommended_prices.csv', [['Code', 'code'], ['Article', 'name'], ['MainGroup', 'group'], ['SubGroup', 'sub'],
@@ -1088,34 +1088,23 @@ V.prices = () => {
   return [head('Step 5', 'Recommended price', 'Today’s shelf price and the recommended price for every active article, with its expected effect. Click a row for the full detail.', planSeg, exportBtn),
     PL.plan === 'custom' ? el('div', { class: 'banner info' }, `Showing your plan from the Forecast & target page: ${fmt.n(FC.result.rises)} rises, gain ${fmt.usd(FC.result.gain)} a year. It is built from each article’s own sales, without brand switching or price endings.`) : null,
     periodCard(all, days),
-    PW && !PER.locked ? null : (plView.apply(), plSec.append(hier, dirChips,
+    (plView.apply(), plSec.append(hier, dirChips,
       el('div', { class: 'toolbar' }, el('input', { class: 'inp grow', type: 'search', placeholder: 'Search name or code', value: PL.q, oninput: (e) => { PL.q = e.target.value.trim().toLowerCase(); refresh(); } }),
         M.selection ? sel('role', 'All roles', ['KVI', 'Fast mover', 'Medium mover']) : null, count, plView.btns),
       table), plSec)];
 };
 
-function periodCard(all, days) {
+function periodCard(all, days) {   // the planning week (fixed: today + 6 days), shown in one line
   if (!PW) return el('div', { class: 'banner warn' }, 'No weekly plan data (run scripts/build_studio_data.py): gains are for 52 weeks.');
-  const [lo, hi] = perBounds();
-  const date = (key, label) => el('label', { class: 'field' }, label, el('input', { class: 'inp', type: 'date', min: iso(lo), max: iso(hi), value: PER[key], disabled: PER.locked || null,
-    onchange: (e) => { if (!e.target.value) return; PER[key] = e.target.value; if (utc(PER.to) < utc(PER.from)) PER[key === 'from' ? 'to' : 'from'] = e.target.value; store.set('period', PER); render(); } }));
-  const ch = all.filter((r) => r.chg), g = d3.sum(all, (r) => r.pg), gc = d3.sum(all, (r) => r.pgc), un = d3.sum(ch, (r) => r.pun), u1 = d3.sum(ch, (r) => r.pu1);
-  const fd = (d) => d3.utcFormat('%d %b %Y')(utc(d));
-  return el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Period'),
-      el('p', { class: 'sub' }, `Choose when the new prices start and end. Gains and units below are for these dates (forecast from ${fd(iso(lo))} to ${fd(iso(hi))}).`))),
-    el('div', { class: 'form-grid' }, date('from', 'Start date'), date('to', 'End date')),
-    el('div', { class: 'toolbar' }, PER.locked
-        ? [el('span', { class: 'flow-ok' }, `🔒 Period locked: ${fd(PER.from)} – ${fd(PER.to)}`), el('button', { class: 'btn', onclick: () => { PER.locked = false; store.set('period', PER); flowChanged('prices'); render(); } }, 'Change period')]
-        : [el('button', { class: 'btn primary', onclick: () => { PER.locked = true; store.set('period', PER); render(); } }, '🔒 Lock and confirm period'), el('span', { class: 'note' }, 'The recommended prices appear once the period is locked.')]),
-    !PER.locked ? null : el('div', { class: 'kpis' }, kpi('Period', `${fmt.n(days)} days`, `${fd(PER.from)} – ${fd(PER.to)}`), kpi('Gain, likely', fmt.usd(g), 'gross profit in the locked period, all articles'),
-      kpi('Gain, cautious', fmt.usd(gc), 'customers react 1.5x'), kpi('Units of changed articles', un ? fmt.pct((u1 / un - 1) * 100) : '–', 'in the period, at the new price')));
+  const g = d3.sum(all, (r) => r.pg), gc = d3.sum(all, (r) => r.pgc), fd = (d) => d3.utcFormat('%d %b %Y')(utc(d));
+  return el('div', { class: 'banner info' }, el('b', {}, `Planning week: ${fd(PER.from)} – ${fd(PER.to)}`), ` (${fmt.n(days)} days from today). Gains and units are for this week: GP ${fmt.usdSigned(g)}, cautious ${fmt.usdSigned(gc)}, all articles.`);
 }
 const SIM = { code: null, d: 0 };
-/* simulator, group mode: every article of a sub group or short description at once, over the locked period */
+/* simulator, group mode: every article of a sub group or short description at once, over the planning week */
 const GS = Object.assign({ mode: 'one', d: 0, over: {} }, store.get('gsim', {}));
 const GSEL = Object.assign({ group: '', sub: '', sd: '', code: '' }, store.get('gsel', {}));
 const gsSave = () => { store.set('gsim', GS); store.set('gsel', GSEL); };
-function perShare(code) {   // share of the article's 52-week units that falls in the locked period
+function perShare(code) {   // share of the article's 52-week units that falls in the planning week
   const w = PW && PW.skus[code]; if (!w) return (utc(PER.to) - utc(PER.from) + dayMs) / (364 * dayMs);
   const all = d3.sum(w.un); return all ? perVals(code).pun / all : 0;
 }
@@ -1142,7 +1131,7 @@ function groupSim() {
     const basket = (k) => d3.sum(rows, (r) => r.x.rev * (k === 'you' ? r.d : (r.x.chg || 0))) / d3.sum(rows, (r) => r.x.rev);
     const slider = el('input', { class: 'slider', type: 'range', min: -15, max: 15, step: 1, value: GS.d, 'aria-label': 'Price change for all articles', oninput: (e) => { GS.d = +e.target.value; GS.over = {}; gsSave(); draw(); } });
     const ctl = el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, `Price change for all ${fmt.n(arts.length)} articles`),
-        el('p', { class: 'sub' }, `${GSEL.sd || GSEL.sub} · period ${fd(PER.from)} – ${fd(PER.to)}${PER.locked ? ' (locked on Recommended price)' : ' (not locked yet: lock it on Recommended price)'}`))),
+        el('p', { class: 'sub' }, `${GSEL.sd || GSEL.sub} · planning week ${fd(PER.from)} – ${fd(PER.to)}`))),
       el('div', { class: 'sim-big' }, GS.d ? fmt.pct(GS.d, 0) : 'Current price'), slider, sliderScale(),
       el('div', { class: 'toolbar' }, el('button', { class: 'btn', onclick: () => { GS.d = 0; GS.over = {}; gsSave(); draw(); } }, 'Today'),
         el('button', { class: 'btn primary', onclick: () => { GS.over = Object.fromEntries(arts.map((x) => [x.code, Math.round(x.chg || 0)])); gsSave(); draw(); } }, 'Use the recommended price of each article'),
@@ -1172,7 +1161,7 @@ function groupSim() {
       { h: 'Recommended gain', key: 'rgain', num: 1, f: (r) => r.x.chg ? fmt.usdSigned(r.rgain) : '–' }];
     const table = dataTable({ cols, rows, sort: { k: 'gain', dir: -1 }, onRow: (r) => openSku(r.x.code),
       groups: [['Article', 1, 0], ['Today', 1, 2], ['Your price', 4, 1], ['Effect in the period', 4, 3], ['Recommended', 2, 4]] });
-    sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Every article'), el('p', { class: 'sub' }, 'Change one article’s % to override the group change. Gains are gross profit in the locked period. Click a row for the article.')), view.btns), table);
+    sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Every article'), el('p', { class: 'sub' }, 'Change one article’s % to override the group change. Gains are gross profit in the planning week. Click a row for the article.')), view.btns), table);
     view.apply();
     body.replaceChildren(ctl, sec,
       el('p', { class: 'note' }, 'Each article’s own price sensitivity only: shoppers moving between these articles are not counted, so the totals differ a little from the official plan. Outside an article’s tested range the model has no evidence.'));
@@ -1208,7 +1197,7 @@ V.simulator = () => {
     left.replaceChildren(el('div', { class: 'combo' }, input, res),
       el('div', {}, pathEl(s, s.code), el('h2', { style: 'font-family:var(--f-display);font-weight:500;font-size:21px;margin:4px 0 6px;color:var(--ink)' }, s.name),
         el('div', { class: 'chips' }, chgPill(s.chg), pill(s.conf + ' confidence', s.conf === 'High' ? 'ok' : s.conf === 'Low' ? 'warn' : ''), s.kvi ? pill('Everyday KVI', 'plum') : null)),
-      el('div', {}, el('div', { class: 'note' }, `Price change · period ${perTxt}${PW ? (PER.locked ? ' (locked on Recommended price)' : ' (not locked yet: lock it on Recommended price)') : ''}`), el('div', { class: 'sim-big' }, SIM.d ? fmt.pct(SIM.d, 0) : 'Current price'), slider, sliderScale(),
+      el('div', {}, el('div', { class: 'note' }, `Price change · planning week ${perTxt}`), el('div', { class: 'sim-big' }, SIM.d ? fmt.pct(SIM.d, 0) : 'Current price'), slider, sliderScale(),
         el('div', { class: 'toolbar', style: 'margin-top:6px' }, el('button', { class: 'btn', onclick: () => { SIM.d = 0; draw(); } }, 'Today'), s.chg ? el('button', { class: 'btn primary', onclick: () => { SIM.d = Math.round(s.chg); draw(); } }, `Plan ${fmt.pct(s.chg, 1)}`) : null,
           el('button', { class: 'btn primary', onclick: () => { FINAL[s.code] = SIM.d; finalSave(); flowChanged('final'); draw(); } }, FINAL[s.code] === SIM.d ? '✓ Set as final price' : 'Set as final price'),
           FINAL[s.code] != null ? el('button', { class: 'linkbtn', onclick: () => { delete FINAL[s.code]; finalSave(); flowChanged('final'); draw(); } }, `Final: ${FINAL[s.code] ? fmt.pct(FINAL[s.code], 0) : 'current price'} · back to recommended`) : null)),
@@ -1221,7 +1210,7 @@ V.simulator = () => {
     later(() => curveChart(chart, s, SIM.d, 360, f));
   }
   draw();
-  return [head('Try a price', 'Price simulator', 'Move the price of any article on the shelf and see units, margin and gross profit over the period locked on Recommended price.', simMode()), out];
+  return [head('Try a price', 'Price simulator', 'Move the price of any article on the shelf and see units, margin and gross profit over the planning week (today and the next 6 days).', simMode()), out];
 };
 
 /* final prices: the recommended price, unless a price was set in the Price simulator (store 'final': code -> % change) */
@@ -1272,7 +1261,7 @@ V.final = () => {
   sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Final prices'), el('p', { class: 'sub' }, 'The recommended price for every article, or the price you set in the Price simulator. Click a row for the article.')), view.btns),
     hier, el('div', { class: 'chips' }, chip('changed', 'Price changes', ch.length), chip('yours', 'Set by you', yours.length), chip('held', 'Held', all.length - ch.length), chip('all', 'All', all.length)),
     el('div', { class: 'toolbar' }, el('input', { class: 'inp grow', type: 'search', placeholder: 'Search name or code', value: FN.q, oninput: (e) => { FN.q = e.target.value.trim().toLowerCase(); refresh(); } }), count), table);
-  return [head('Step 7', 'Final price', `The prices to put on the shelf: the recommended price, with the changes you set in the Price simulator. Period ${PW ? `${fd(PER.from)} – ${fd(PER.to)}` : '52 weeks'}.`, exportBtn,
+  return [head('Step 7', 'Final price', `The prices to put on the shelf: the recommended price, with the changes you set in the Price simulator. Planning week ${PW ? `${fd(PER.from)} – ${fd(PER.to)}` : '52 weeks'}.`, exportBtn,
       yours.length ? el('button', { class: 'btn', onclick: () => { if (confirm(`Put all ${yours.length} articles you set back to the recommended price?`)) { Object.keys(FINAL).forEach((k) => delete FINAL[k]); finalSave(); flowChanged('final'); render(); } } }, 'All back to recommended') : null),
     el('div', { class: 'kpis' }, kpi('Price changes', fmt.n(ch.length), `${fmt.n(ch.filter((r) => r.d > 0).length)} up, ${fmt.n(ch.filter((r) => r.d < 0).length)} down · ${fmt.n(yours.length)} set by you`),
       kpi('Gain, likely', fmt.usdSigned(d3.sum(all, (r) => r.pg)), `recommended only: ${fmt.usdSigned(recG)}`, d3.sum(all, (r) => r.pg) >= 0 ? 'up' : 'down'),
@@ -1729,7 +1718,7 @@ function flowSave() { store.set('flow', DONE); buildNav(); }
 function flowChanged(id) { if (id === 'forecast') FC.stale = true; if (!DONE.includes(id)) return; DONE = DONE.filter((d) => FLOW.indexOf(d) < FLOW.indexOf(id)); flowSave(); }
 const TARGET_LOCKED = true;   // Target and limits locked for now: the plan is the official optimiser run
 const FLOW_NEED = {
-  prices: () => PW && !PER.locked ? 'Lock and confirm the period first (start and end date).' : '',
+  prices: () => '',
   forecast: () => TARGET_LOCKED ? '' : !FC.result ? 'Build your plan first: choose the forecast, set the target and press Build my plan.' : FC.stale ? 'You changed the forecast or a limit: press Build my plan again first.' : '',
 };
 function confirmStep(id) { const need = FLOW_NEED[id] && FLOW_NEED[id](); if (need) { NOTICE = need; render(); return; }
