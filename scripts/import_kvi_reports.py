@@ -74,8 +74,86 @@ def num(v):
     return x if np.isfinite(x) and x > 0 else np.nan
 
 
+def bench_date(ws_rows):
+    """'Benchmark date:' cell of the 3.1.1-A template (dd.mm.yyyy text or an Excel date)"""
+    for r in ws_rows[:6]:
+        for j, v in enumerate(r or ()):
+            if isinstance(v, str) and v.strip().lower().startswith("benchmark date"):
+                d = next((x for x in r[j + 1:] if x not in (None, "")), None)
+                if isinstance(d, datetime):
+                    return d
+                m = re.search(r"(\d{1,2})[./-](\d{1,2})[./-](\d{4})", str(d or ""))
+                if m:
+                    return datetime(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+    return None
+
+
+def read_benchmark(path, wb):
+    """NEWACO-SOP-3.1.1-A Competitor Benchmarking (sheet 'Price Benchmark'), the weekly KVI file from 15 Nov 2026 on.
+    Fresmart's price and the competitor prices are in the same unit (the template's own rule: a different pack is converted
+    to our pack before it is entered). Stores in 'Exclude store 1/2' are on promotion -> PROMO; 'Compared with':
+    Equivalent brand -> other brand, Different pack -> EMB (pack price), Comp promo without an excluded store -> the lowest
+    store is the promotion, Near expiry -> the lowest store left out, FM promo -> Fresmart's own price is a promotion (left out)."""
+    rows = list(wb["Price Benchmark"].iter_rows(values_only=True))
+    norm = lambda v: re.sub(r"\s+", " ", str(v or "")).strip().lower()
+    h = next(i for i, r in enumerate(rows) if r and any(norm(v) == "article code" for v in r))
+    hdr = [norm(v) for v in rows[h]]
+    col = lambda name: next(j for j, v in enumerate(hdr) if v.startswith(name))
+    c_code, c_desc, c_dep, c_cat, c_sub = col("article code"), col("article description"), col("department"), col("category"), col("sub category")
+    c_imp, c_stock, c_fm, c_low, c_lows, c_sug = col("import"), col("in stock"), col("fresmart price"), col("lowest comp price"), col("lowest price store"), col("suggestion")
+    c_cmp, c_art = col("compared with"), col("competitor article")
+    c_ex = [j for j, v in enumerate(hdr) if v.startswith("exclude store")]
+    stores = []
+    for j in range(c_art + 1, len(hdr)):
+        if not rows[h][j] or not str(rows[h][j]).strip():
+            break
+        stores.append((j, str(rows[h][j]).strip()))
+    fd = file_date(path.name) if re.search(r"\d{1,2}\.\d{1,2}\.\d{4}", path.name) else bench_date(rows)
+    out, own = [], []
+    for r in rows[h + 1:]:
+        code = num(r[c_code]) if r and len(r) > c_code else np.nan
+        if np.isnan(code) or not r[c_desc]:
+            continue
+        code = str(int(code))
+        cmp_ = str(r[c_cmp] or "").strip()
+        lc = cmp_.lower()
+        fm = num(r[c_fm])
+        base = {"Survey_Date": fd, "File": path.name.strip(), "Code": code, "Article": str(r[c_desc]).strip(),
+                "MainGroup": r[c_dep], "SubGroup": r[c_cat], "Category": r[c_sub], "Import_Local": r[c_imp],
+                "Fresmart_Price_Kz": np.nan if "fm promo" in lc else fm,
+                "Fresmart_Stock": {"Y": 1, "N": 0}.get(str(r[c_stock] or "").strip().upper()[:1], num(r[c_stock]) if num(r[c_stock]) == num(r[c_stock]) else None),
+                "Compared": cmp_ or None,
+                "Report_Lowest_Kz": num(r[c_low]), "Report_Lowest_Store": r[c_lows], "Report_Remark": r[c_sug],
+                "Cheapest_In_Category_Row": False}
+        excl = {STORE_FIX.get(str(r[j]).strip(), str(r[j]).strip()) for j in c_ex if r[j] not in (None, "")}
+        prices = {s: num(r[j]) for j, s in stores if j < len(r)}
+        valid = {s: p for s, p in prices.items() if p == p}
+        low = min(valid, key=valid.get) if valid else None
+        for s, p in valid.items():
+            st = STORE_FIX.get(s, s)
+            if st in excl:
+                mk = "PROMO"
+            elif "comp promo" in lc and not excl and s == low:
+                mk = "PROMO"
+            elif "near expiry" in lc and s == low:
+                mk = "NEAR EXPIRY"
+            elif "equivalent brand" in lc:
+                mk = str(r[c_art]).strip() if r[c_art] else "EQUIVALENT BRAND"
+            elif "different pack" in lc:
+                mk = "EMB"
+            else:
+                mk = None
+            out.append({**base, "Store_Raw": s, "Store": st, "Price_Kz": p, "Marker": mk, "Sheet_Date": fd})
+        if fm == fm:
+            own.append({**base, "Store_Raw": "FRESMART", "Store": "FRESMART", "Price_Kz": fm, "Marker": "PROMO" if "fm promo" in lc else None, "Sheet_Date": fd})
+    return pd.DataFrame(out), pd.DataFrame(own), [STORE_FIX.get(s, s) for _, s in stores]
+
+
 def read(path):
-    ws = openpyxl.load_workbook(path, data_only=True)["Rosto"]
+    wb = openpyxl.load_workbook(path, data_only=True)
+    if "Rosto" not in wb.sheetnames and "Price Benchmark" in wb.sheetnames:
+        return read_benchmark(path, wb)
+    ws = wb["Rosto"]
     rows = list(ws.iter_rows(values_only=True))
     h = next(i for i, r in enumerate(rows) if r and "Lowest Price" in r)
     hdr, dts = rows[h], rows[h + 1]
@@ -120,6 +198,11 @@ def main():
         print(f"{f.name.strip():40s} {info[-1]['Articles']:4d} articles {info[-1]['Stores']:3d} stores {len(d):5d} prices", flush=True)
     d = pd.concat(parts, ignore_index=True)
     own = pd.concat(owns, ignore_index=True)
+    for t in (d, own):                                  # mixed text / number columns across the two report formats
+        t["Fresmart_Stock"] = pd.to_numeric(t["Fresmart_Stock"], errors="coerce")
+        for c in ["Compared", "Report_Remark", "Report_Lowest_Store", "Import_Local", "Marker", "MainGroup", "SubGroup", "Category"]:
+            if c in t:
+                t[c] = t[c].map(lambda v: None if v is None or (isinstance(v, float) and v != v) else str(v))
     fi = pd.DataFrame(info)
 
     # same survey date twice (e.g. two copies): keep the later file

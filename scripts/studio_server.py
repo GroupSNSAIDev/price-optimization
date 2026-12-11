@@ -41,6 +41,11 @@ def sheet_dates(path):
     import openpyxl
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
     try:
+        if "Rosto" not in wb.sheetnames and "Price Benchmark" in wb.sheetnames:   # Competitor Benchmarking 3.1.1-A
+            d0 = kvi.bench_date(list(wb["Price Benchmark"].iter_rows(values_only=True, max_row=8)))
+            if not list(wb["Price Benchmark"].iter_rows(values_only=True, max_row=12)):
+                raise StopIteration
+            return [d0] if d0 and d0 <= datetime.now() else []
         rows = list(wb["Rosto"].iter_rows(values_only=True, max_row=40))
     finally:
         wb.close()
@@ -201,11 +206,13 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 cand = sheet_dates(tf)                     # also proves it is a KVI report (sheet Rosto, 'Lowest Price' header)
             except KeyError:
-                return 400, {"error": "this is not a KVI shopping report: no sheet called 'Rosto'"}
+                return 400, {"error": "this is not a KVI report: no sheet 'Price Benchmark' (Competitor Benchmarking 3.1.1-A) or 'Rosto' (Controlo Shopping)"}
             except StopIteration:
-                return 400, {"error": "this is not a KVI shopping report: no header row with 'Lowest Price'"}
+                return 400, {"error": "this is not a KVI report: no header row found ('Article code' / 'Lowest Price')"}
             if given:
                 day, src = given, "date you entered"
+            elif len(cand) == 1 and not _date(name) and _is_bench(tf):        # the benchmark template's own date is reliable
+                day, src = cand[0], "benchmark date in the sheet"
             else:
                 try:
                     day, src = kvi.file_date(name), "file name"
@@ -256,6 +263,15 @@ class Handler(SimpleHTTPRequestHandler):
                     f.unlink()
                 except OSError:
                     pass
+
+
+def _is_bench(path):
+    import openpyxl
+    wb = openpyxl.load_workbook(path, read_only=True)
+    try:
+        return "Price Benchmark" in wb.sheetnames and "Rosto" not in wb.sheetnames
+    finally:
+        wb.close()
 
 
 def _date(name):

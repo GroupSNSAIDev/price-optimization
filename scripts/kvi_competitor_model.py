@@ -371,7 +371,8 @@ for code, gk in k.assign(D=k.Survey_Date.dt.normalize()).groupby("Code"):
     gc = kk[kk.Code == code]
     chains = {ch: arr(gch.groupby("D").Price_Clean_Kz.median()) for ch, gch in gc.groupby("Chain")}
     hist[code] = {"fm": arr(gk.groupby("D").Fresmart_Price_Kz.first()), "med": arr(gc.groupby("D").Price_Clean_Kz.median()),
-                  "min": arr(gc.groupby("D").Price_Clean_Kz.min()), "chains": chains, "till_unit": bool(s_ == s_)}
+                  "min": arr(gc.groupby("D").Price_Clean_Kz.min()), "chains": chains, "till_unit": bool(s_ == s_), "f": rnd(f, 6),
+                  "stores": {st: arr(gst.groupby("D").Price_Clean_Kz.first()) for st, gst in gc.groupby("Store")}}
 mkt = []                                             # Fresmart (report) vs market median, geometric index per survey
 for x in dates:
     z = kk[kk.D == x].groupby("Code").agg(med=("Price_Clean_Kz", "median"), fm=("Fresmart_Price_Kz", "first")).dropna()

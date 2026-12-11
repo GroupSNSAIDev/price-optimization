@@ -223,8 +223,8 @@ function whyPrice(s) {
         line('Recommended vs lowest competitor', fmt.pct((rec / low - 1) * 100, 1), rec > low ? 'down' : 'up');
         notes.append(el('div', { class: 'kpis' }, cs.map(([n, c]) => kpi(n, fmt.kz(c.price), `${fmt.pct((rec / c.price - 1) * 100, 1)} our recommended vs them${c.note ? ' · ' + c.note : ''}`, c.price < rec ? 'down' : ''))),
           el('p', { class: 'note' }, `Competitor prices: ${COMP.file}, benchmark of ${COMP.at}. Red = the competitor is cheaper than our recommended price.`));
-      } else line('Competitors', 'no price in the uploaded competitor file');
-    } else line('Competitors', 'upload the competitor file on Competitor prices (step 3)');
+      }
+    }
   });
   return box;
 }
@@ -612,45 +612,99 @@ function compTable(rows, shown) {
     cols.map(([, get, f], i) => { const v = get(s); return el('td', { title: typeof v === 'string' ? v : null, class: (i < 2 ? 'xr-stick' + i + ' ' : '') + (num(i) ? 'num' : '') }, f ? f(s) : v); }))));
   return el('div', { class: 'xr-wrap' }, xrTint(el('table', { class: 'xr' }, thead, tbody)));
 }
+/* Step 2 Competitor prices: the weekly benchmark upload (Competitor Benchmarking 3.1.1-A, or the older Controlo Shopping
+   report) goes to the local server, which adds the week to the KVI history and retrains; this page shows the latest week,
+   the full history and the graphs of Fresmart against the competitors. Data: data/kvi.json (scripts/kvi_competitor_model.py). */
+const CV = Object.assign({ view: 'latest', heat: 'index' }, store.get('compview', {}));
+const cvSave = () => store.set('compview', { view: CV.view, heat: CV.heat });
+function compRows(J) {   // KVIs in the chosen main group / sub group / short description / article
+  const free = !SEL.group && !SEL.sub && !SEL.sd && !SEL.code;
+  return J.items.filter((r) => { const s = BY_CODE.get(r.Code); return s ? inSel(s) && (!SEL.code || s.code === SEL.code) : free; });
+}
+function compLatestTable(rs, J, onPick) {   // latest survey per KVI, in the report's own unit
+  const li = J.dates.length - 1;
+  const rows = rs.map((r) => {
+    const h = J.hist[r.Code]; if (!h) return null;
+    let i = li; while (i >= 0 && h.fm[i] == null && Object.values(h.chains).every((a) => a[i] == null)) i--;
+    if (i < 0) return null;
+    const f = h.f || 1, u = (v) => v == null ? null : v / f;
+    const ch = Object.fromEntries(Object.entries(h.chains).map(([c, a]) => [c, u(a[i])]));
+    const st = Object.fromEntries(Object.entries(h.stores || {}).map(([c, a]) => [c, u(a[i])]).filter(([, v]) => v != null));
+    const low = Object.entries(st).sort((a, b) => a[1] - b[1])[0] || null;
+    const fm = u(h.fm[i]);
+    return { r, i, fm, ch, low, med: u(h.med[i]), diff: fm != null && low ? fm - low[1] : null, pct: fm != null && low ? (fm / low[1] - 1) * 100 : null };
+  }).filter(Boolean);
+  if (!rows.length) return el('p', { class: 'note' }, 'No competitor prices for these articles.');
+  const chains = [...new Set(rows.flatMap((x) => Object.keys(x.ch)))].sort();
+  const tone = (x) => x == null ? '' : x > 0.05 ? 'down' : x < -0.05 ? 'up' : '';
+  const t = dataTable({ rowKey: (x) => x.r.Code, onRow: (x) => onPick(x.r), sort: { k: 'pct', dir: -1 }, rows,
+    groups: [['Article', 3, 0], ['Fresmart', 1, 1], ['Against the lowest competitor', 4, 3], [`Competitors by chain (${chains.length})`, chains.length, 4]],
+    cols: [
+      { key: 'code', h: 'Code', sortv: (x) => x.r.Code, f: (x) => x.r.Code }, { key: 'art', h: 'Article', cls: 'kvi-name', sortv: (x) => x.r.Article, f: (x) => x.r.Article },
+      { key: 'date', h: 'Survey', sortv: (x) => x.i, f: (x) => d3.utcFormat('%d %b')(J.dates[x.i]) },
+      { key: 'fm', h: 'Fresmart', num: true, f: (x) => fmt.n(x.fm, 0) },
+      { key: 'lowp', h: 'Lowest', num: true, sortv: (x) => x.low && x.low[1], f: (x) => x.low ? fmt.n(x.low[1], 0) : '–' },
+      { key: 'lows', h: 'Lowest store', sortv: (x) => x.low && x.low[0], f: (x) => x.low ? x.low[0] : '–' },
+      { key: 'diff', h: 'Diff', num: true, f: (x) => x.diff == null ? '–' : el('span', { class: tone(x.diff) }, fmt.n(x.diff, 0)) },
+      { key: 'pct', h: 'Diff %', num: true, f: (x) => x.pct == null ? '–' : el('span', { class: tone(x.pct) }, fmt.pct(x.pct, 1)) },
+      ...chains.map((c) => ({ key: 'c_' + c, h: c, num: true, sortv: (x) => x.ch[c], f: (x) => x.ch[c] == null ? '–' : el('span', { class: x.fm != null && x.ch[c] < x.fm ? 'down' : '' }, fmt.n(x.ch[c], 0)) }))] });
+  t.classList.add('kvi-tbl');
+  return t;
+}
+function compHistTable(rs, J, mode, onPick) {   // every survey: price index, or Fresmart / median / lowest price in the report's unit
+  if (mode === 'index') return kviHeat(rs, J, onPick);
+  const key = { fm: 'fm', med: 'med', min: 'min' }[mode], ds = J.dates.map((d) => d3.utcFormat('%d %b')(d));
+  const rows = rs.filter((r) => J.hist[r.Code] && J.hist[r.Code][key].some((v) => v != null));
+  if (!rows.length) return el('p', { class: 'note' }, 'No history for these articles.');
+  const t = el('table', { class: 't kvi-heat' }, el('thead', {}, el('tr', {}, el('th', { class: 'kh-name' }, 'KVI'), ds.map((d) => el('th', { class: 'num' }, d)))),
+    el('tbody', {}, rows.map((r) => { const h = J.hist[r.Code], f = h.f || 1; let prev = null;
+      return el('tr', { class: 'click', onclick: () => onPick(r) }, el('td', { class: 'kh-name', title: r.Article }, r.Article),
+        h[key].map((v, i) => { const x = v == null ? null : v / f; const up = prev != null && x != null && x > prev * 1.005, dn = prev != null && x != null && x < prev * 0.995; if (x != null) prev = x;
+          const fmi = h.fm[i] != null ? h.fm[i] / f : null, comp = mode !== 'fm' && fmi != null && x != null ? (fmi > x * 1.005 ? 'background:color-mix(in srgb, var(--bad) 14%, transparent)' : '') : '';
+          return el('td', { class: 'num', style: comp, title: up ? 'price up' : dn ? 'price down' : null }, x == null ? '' : fmt.n(x, 0), up ? el('span', { class: 'down' }, ' ▲') : dn ? el('span', { class: 'up' }, ' ▼') : null); })); })));
+  const tb = el('div', { class: 'tablebox' }, t); requestAnimationFrame(() => { tb.scrollLeft = tb.scrollWidth; });
+  return el('div', { style: 'display:grid;gap:8px' }, tb, el('p', { class: 'note' }, `${{ fm: 'Fresmart’s surveyed price', med: 'Competitor median price', min: 'Lowest competitor price' }[mode]} per weekly survey, in the report’s unit, with IVA. ▲ ▼ = up or down from the survey before${mode !== 'fm' ? '; red cell = Fresmart is dearer than this price that week' : ''}. Promotions and other brands are left out.`));
+}
 function compSelection() {
-  const out = el('div', { style: 'min-width:0' });
-  loadCR().then(() => {   // loads the built-in competitor file as well
-    const sec = el('section', { class: 'card xr-card' }), view = xrView(sec);
-    const bar = el('div', { class: 'xr-bar' }), msg = el('div', {}), tbl = el('div', {}), sub = el('p', { class: 'sub' }), kp = el('div', { class: 'kpis' });
-    const file = el('input', { type: 'file', accept: '.xlsx,.xls,.xlsb,.csv,.txt', hidden: true, onchange: (e) => { const f = e.target.files[0]; if (!f) return; e.target.value = '';
-      msg.replaceChildren(el('p', { class: 'note' }, `Reading ${f.name}…`));
-      readBench(f).then((c) => { COMP = c; store.set('comp', COMP); CRV.pick = []; store.set('crview', CRV);
-        const hit = new Set(c.rows.map((r) => r.code).filter((x) => BY_CODE.has(x)));
-        msg.replaceChildren(el('div', { class: 'banner ok' }, `${f.name}: benchmark of ${c.at}, ${fmt.n(compNames().length)} competitors, ${fmt.n(c.rows.length)} prices, ${fmt.n(hit.size)} of our articles matched. Kept in this browser.`)); draw(); })
-        .catch((x) => msg.replaceChildren(el('div', { class: 'banner warn' }, `Could not read ${f.name}: ${x.message}. Upload the weekly benchmark Excel in the same format as the KVI benchmark (sheet “Price Benchmark”).`))); } });
-    function draw() {
-      const names = compNames(), shown = CRV.pick.length ? names.filter((n) => CRV.pick.includes(n)) : names;
-      const sel = SKUS.filter((s) => inSel(s) && (!SEL.code || s.code === SEL.code));
-      const rows = sel.filter((s) => COMP && COMP.rows.some((c) => c.code === s.code && shown.includes(c.comp))).sort((a, b) => b.rev - a.rev);
-      const pickBtn = (n) => el('button', { class: 'chip', 'aria-pressed': String(!CRV.pick.length || CRV.pick.includes(n)), onclick: () => {
-        const on = !CRV.pick.length ? names.filter((x) => x !== n) : CRV.pick.includes(n) ? CRV.pick.filter((x) => x !== n) : [...CRV.pick, n];
-        CRV.pick = on.length === names.length || !on.length ? [] : on; store.set('crview', CRV); draw(); } }, n);
-      const lowOf = (s) => d3.min(shown, (n) => compLatest(s.code, n)?.price);
-      const above = rows.filter((s) => s.price > lowOf(s)).length, belowN = rows.filter((s) => s.price < lowOf(s)).length;
-      kp.replaceChildren(kpi('Articles priced', fmt.n(rows.length), `of ${fmt.n(sel.length)} selected articles`), kpi('Competitors', fmt.n(shown.length), `of ${fmt.n(names.length)} in the file`),
-        kpi('We are higher', fmt.n(above), 'than the lowest competitor', above ? 'down' : ''), kpi('We are lower', fmt.n(belowN), 'than the lowest competitor', belowN ? 'up' : ''));
-      bar.replaceChildren(...[el('div', { class: 'xr-top' }, el('div', { class: 'xr-comp' },
-          el('button', { class: 'btn primary', onclick: () => file.click() }, '⬆ Upload competitor file'),
-          COMP ? el('span', { class: 'note' }, `Uploaded: ${COMP.file}, benchmark of ${COMP.at}`) : el('span', { class: 'note' }, 'No file yet: upload the weekly competitor benchmark Excel (sheet “Price Benchmark”).'),
-          COMP ? el('button', { class: 'linkbtn', onclick: () => { if (confirm('Remove the uploaded file from this browser?')) { COMP = null; store.set('comp', null); CRV.pick = []; msg.replaceChildren(); draw(); } } }, 'Remove upload') : null),
-        rows.length ? view.btns : null),
-        names.length ? el('div', { class: 'chips' }, names.map(pickBtn)) : null, file].filter(Boolean));
-      sub.textContent = `Prices with IVA, Kz. Diff = Fresmart shelf price (Azure, today) minus the lowest competitor: red + we are higher, green − we are lower. A competitor price in red is below ours. Click a store to hide it; click a row for the article.`;
-      tbl.replaceChildren(!COMP ? el('div', { class: 'xr-empty' }, el('p', {}, 'No competitor prices yet.'), el('p', { class: 'note' }, 'Upload the weekly competitor benchmark Excel (same format as the KVI benchmark, sheet “Price Benchmark”). The table appears here once it is read.'),
-        el('button', { class: 'btn primary', onclick: () => file.click() }, '⬆ Upload competitor file'))
-        : rows.length ? compTable(rows, shown) : el('p', { class: 'note' }, 'No competitor price for these articles in the uploaded file.'));
-      xrTopScroll(tbl);
+  const out = el('div', { style: 'display:grid;gap:18px;min-width:0' }, el('div', { class: 'loading' }, 'Loading the competitor history…'));
+  const detail = el('div', {});
+  const pick = (r, scroll) => { KV.code = r.Code; kviSave(); detail.replaceChildren(card(r.Article, `${r.Code} · ${r.MainGroup} › ${r.SubGroup} · Fresmart against the competitors, every survey`,
+    kviHistory(r, KVI), el('div', { class: 'toolbar' }, el('button', { class: 'btn', onclick: () => go('kvi') }, 'Best price for this KVI →'), BY_CODE.has(r.Code) ? el('button', { class: 'btn', onclick: () => openSku(r.Code) }, 'Article detail') : null))); if (scroll !== false) detail.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  function draw() {
+    const J = KVI;
+    const up = card('Upload this week’s competitor file', 'The weekly benchmark Excel: Competitor Benchmarking 3.1.1-A (sheet “Price Benchmark”) or the Controlo Shopping report (sheet “Rosto”). It is cleaned, added to the history and the KVI model is retrained.', kviUpload(() => draw()));
+    if (!J) { out.replaceChildren(up); return; }
+    const rs = compRows(J), li = J.dates.length - 1;
+    const latest = rs.map((r) => J.hist[r.Code]).filter(Boolean).map((h) => [h.fm[li], h.min[li]]).filter(([a, b]) => a != null && b != null);
+    const above = latest.filter(([a, b]) => a > b * 1.005).length, below = latest.filter(([a, b]) => a < b * 0.995).length;
+    const kp = el('div', { class: 'kpis' },
+      kpi('Latest survey', J.latest_survey, `${J.files} weekly files · ${J.stores} competitor stores`),
+      kpi('KVIs compared', fmt.n(latest.length), `in the latest survey · ${fmt.n(rs.length)} in the history`),
+      kpi('Price index vs market', fmt.n([...J.market_index].reverse().find((v) => v != null), 1), 'Fresmart / competitor median × 100, latest survey'),
+      kpi('We are higher', fmt.n(above), 'than the lowest competitor', above ? 'down' : ''), kpi('We are lower', fmt.n(below), 'than the lowest competitor', below ? 'up' : ''));
+    const seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'View' }, [['latest', 'Latest week'], ['history', 'History table'], ['graphs', 'Graphs']].map(([k, label]) =>
+      el('button', { 'aria-pressed': String(CV.view === k), onclick: () => { CV.view = k; cvSave(); draw(); } }, label)));
+    let body, sub;
+    if (CV.view === 'history') {
+      const hseg = el('div', { class: 'seg', role: 'group', 'aria-label': 'Show' }, [['index', 'Price index'], ['fm', 'Fresmart price'], ['med', 'Competitor median'], ['min', 'Lowest competitor']].map(([k, label]) =>
+        el('button', { 'aria-pressed': String(CV.heat === k), onclick: () => { CV.heat = k; cvSave(); draw(); } }, label)));
+      body = el('div', { style: 'display:grid;gap:12px;min-width:0' }, hseg, compHistTable(rs, J, CV.heat, pick));
+      sub = `Every survey from ${fmt.date(J.dates[0])} to ${J.latest_survey}. Click a KVI for its graph.`;
+    } else if (CV.view === 'graphs') {
+      const fig = el('div', { class: 'chart' });
+      const top = rs.filter((r) => r.Index_now != null).sort((a, b) => Math.abs(b.GP_gain_USD || 0) - Math.abs(a.GP_gain_USD || 0)).slice(0, 40).sort((a, b) => a.Index_now - b.Index_now);
+      requestAnimationFrame(() => kviDumbbell(fig, top, pick));
+      body = el('div', { style: 'display:grid;gap:18px;min-width:0' }, el('div', { class: 'grid-2' }, kviIdxCard(J), kviMoveCard(J)),
+        card('Price index today → recommended', `The ${top.length} KVIs with the biggest GP effect: hollow = today, filled = the recommended price (KVI model), against the market median = 100. Click a KVI for its graph.`, fig));
+      sub = 'Fresmart against the competitors over time, and where the recommended prices put each KVI.';
+    } else {
+      body = compLatestTable(rs, J, pick);
+      sub = `Latest survey per KVI (${J.latest_survey} or its last survey), prices with IVA in the report’s own unit, so Fresmart and the competitors compare like for like. Diff = Fresmart minus the lowest store: red + we are higher, green − we are lower. Chain = median of its stores. Click a KVI for its graph.`;
     }
-    draw();
-    sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Competitor prices'), sub)), bar, msg, tbl);
-    view.apply();
-    out.append(el('div', { style: 'display:grid;gap:18px' }, kp, sec));
-  });
+    out.replaceChildren(up, kp, el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Fresmart and the competitors'), el('p', { class: 'sub' }, sub)), seg), body), detail);
+    const cur = KV.code && J.items.find((r) => r.Code === KV.code && rs.includes(r)); if (cur && !detail.childNodes.length) pick(cur, false);
+  }
+  kviLoad().then(draw);
   return out;
 }
 V.competitors = () => {
@@ -662,7 +716,7 @@ V.competitors = () => {
     box.replaceChildren(compSelection());
   }
   draw();
-  return [head('Step 2', 'Competitor prices', 'What each competitor charges for our articles against today’s Fresmart shelf price. Upload the weekly competitor benchmark (Excel) to see the table.'), filter, box];
+  return [head('Step 2', 'Competitor prices', 'Upload the weekly competitor benchmark, then see the latest week, the full history and the graphs of Fresmart against the competitors.'), filter, box];
 };
 function todayArticle(s) {
   const wrap = el('div', { style: 'display:grid;gap:18px' });
@@ -1466,6 +1520,23 @@ function kviPlan() {   // the whole price plan with the latest KVI prices (local
   kviApi().then((api) => { if (api) poll(); else draw(null); });
   return box;
 }
+function kviIdxCard(J) {   // Fresmart's price index against the market median, per weekly survey
+  const idxBox = el('div', { class: 'chart' });
+  requestAnimationFrame(() => lineChart(idxBox, { dates: J.dates, series: [{ name: 'Market = 100', values: J.dates.map(() => 100), color: 'var(--plum-200)', width: 1.5, dash: '4 4' },
+    { name: 'Fresmart price index', values: J.market_index, color: 'var(--plum)', width: 3 }], yfmt: (v) => v == null ? '–' : fmt.n(v, 1), h: 240 }));
+  const first = J.market_index.find((v) => v != null), last = [...J.market_index].reverse().find((v) => v != null);
+  return card(`Fresmart is ${fmt.n(Math.abs(100 - last), 1)}% ${last <= 100 ? 'below' : 'above'} the market median on KVIs`, `Each weekly survey: geometric mean of Fresmart’s surveyed price / competitor median, same article only. ${fmt.n(first, 1)} on ${fmt.date(J.dates[0])} → ${fmt.n(last, 1)} on ${fmt.date(J.dates[J.dates.length - 1])}.`, idxBox);
+}
+function kviMoveCard(J) {   // price level of competitors and Fresmart since the first survey
+  const L = J.level || { market: [], fresmart: [] }, lm = L.market[L.market.length - 1], lf = L.fresmart[L.fresmart.length - 1];
+  const mvBox = el('div', { class: 'chart' });
+  requestAnimationFrame(() => lineChart(mvBox, { dates: J.dates, series: [{ name: 'Start = 100', values: J.dates.map(() => 100), color: 'var(--plum-200)', width: 1.5, dash: '4 4' },
+    { name: 'Competitors (median price)', values: L.market, color: 'var(--navy)', width: 3 }, { name: 'Fresmart (surveyed price)', values: L.fresmart, color: 'var(--plum)', width: 3 }],
+    yfmt: (v) => v == null ? '–' : fmt.n(v, 1), h: 240 }));
+  return card(`Competitors ${lm >= 100 ? 'raised' : 'cut'} KVI prices ${fmt.pct(lm - 100, 1)} since ${fmt.date(J.dates[0])}; Fresmart ${fmt.pct(lf - 100, 1)}`,
+    'Price level, first survey = 100: chain-linked geometric mean of week-to-week price changes, same articles in both weeks, promotions and other brands left out.',
+    mvBox, el('div', { class: 'legend' }, el('span', {}, el('i', { style: 'background:var(--navy)' }), 'Competitors (median of the stores)'), el('span', {}, el('i', { style: 'background:var(--plum)' }), 'Fresmart (surveyed price)')));
+}
 /* now -> recommended price index per KVI (dumbbell), market median = 100 */
 function kviDumbbell(box, rs, onPick) {
   box.replaceChildren();
@@ -1558,20 +1629,7 @@ V.kvi = () => {
       kpi('GP gain a year', fmt.usdSigned(gain), `cautious ${fmt.usdSigned(gainS)} · now ${fmt.usd(S['GP now, 52 weeks ($)'])}`, gain > 0 ? 'up' : ''),
       kpi('KVI units', fmt.pct(S['Units change (%)'], 1), `limit −${fmt.n(J.limits.unit_loss_max_pct)}% in total`),
       kpi('Moves', `${raise} up · ${cut} down`, `${priced.length - raise - cut} hold · ${review} to review`, review ? 'warnc' : ''));
-    // market index over time
-    const idxBox = el('div', { class: 'chart' });
-    requestAnimationFrame(() => lineChart(idxBox, { dates: J.dates, series: [{ name: 'Market = 100', values: J.dates.map(() => 100), color: 'var(--plum-200)', width: 1.5, dash: '4 4' },
-      { name: 'Fresmart price index', values: J.market_index, color: 'var(--plum)', width: 3 }], yfmt: (v) => v == null ? '–' : fmt.n(v, 1), h: 240 }));
-    const first = J.market_index.find((v) => v != null), last = [...J.market_index].reverse().find((v) => v != null);
-    const idxCard = card(`Fresmart is ${fmt.n(100 - last, 1)}% below the market median on KVIs`, `Each weekly survey: geometric mean of Fresmart’s surveyed price / competitor median, same article only. ${fmt.n(first, 1)} on ${fmt.date(J.dates[0])} → ${fmt.n(last, 1)} on ${fmt.date(J.dates[J.dates.length - 1])}.`, idxBox);
-    const L = J.level || { market: [], fresmart: [] }, lm = L.market[L.market.length - 1], lf = L.fresmart[L.fresmart.length - 1];
-    const mvBox = el('div', { class: 'chart' });
-    requestAnimationFrame(() => lineChart(mvBox, { dates: J.dates, series: [{ name: 'Start = 100', values: J.dates.map(() => 100), color: 'var(--plum-200)', width: 1.5, dash: '4 4' },
-      { name: 'Competitors (median price)', values: L.market, color: 'var(--navy)', width: 3 }, { name: 'Fresmart (surveyed price)', values: L.fresmart, color: 'var(--plum)', width: 3 }],
-      yfmt: (v) => v == null ? '–' : fmt.n(v, 1), h: 240 }));
-    const moveCard = card(`Competitors raised KVI prices ${fmt.pct(lm - 100, 1)} since ${fmt.date(J.dates[0])}; Fresmart ${fmt.pct(lf - 100, 1)}`,
-      'Price level, first survey = 100: chain-linked geometric mean of week-to-week price changes, same articles in both weeks, promotions and other brands left out.',
-      mvBox, el('div', { class: 'legend' }, el('span', {}, el('i', { style: 'background:var(--navy)' }), 'Competitors (median of the stores)'), el('span', {}, el('i', { style: 'background:var(--plum)' }), 'Fresmart (surveyed at Cuca)')));
+    const idxCard = kviIdxCard(J), moveCard = kviMoveCard(J);
     const p = (v) => v == null ? '–' : v < 0.001 ? '< 0.001' : fmt.n(v, 3);
     const modelCard = card('What the model learned', `Trained on ${fmt.n(Md.kvis)} KVIs × ${fmt.n(Md.weeks)} weeks (${fmt.n(Md.rows)} rows), Fresmart sales to ${J.sales_to}. Retrained after every upload.`,
       el('div', { class: 'kv-list' },
