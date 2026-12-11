@@ -18,7 +18,7 @@ Cleaning
 
 Outputs: clean/competitors/kvi_prices.parquet (long: one row per article, store and week)
          analysis/competitors/kvi_competitor_prices.xlsx (Read me, Prices, Latest, Article x week, Stores, Files, Issues)
-Run:  python scripts/import_kvi_reports.py "C:/Users/DELL/Downloads/OneDrive_2026-12-03/KVI REPORT"
+Run:  python scripts/import_kvi_reports.py [folder]   (default raw/kvi_reports: the weekly files, incl. studio uploads)
 """
 import re
 import sys
@@ -108,7 +108,7 @@ def read(path):
 
 
 def main():
-    folder = Path(sys.argv[1])
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "raw" / "kvi_reports"
     files = sorted(folder.glob("*.xlsx"), key=lambda p: file_date(p.name))
     parts, owns, info = [], [], []
     for f in files:
