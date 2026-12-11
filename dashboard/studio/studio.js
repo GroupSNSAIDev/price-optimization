@@ -58,7 +58,25 @@ const ICON = {
 const svgIcon = (name) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = ICON[name]; return s; };
 
 // ---------------------------------------------------------------- state
-let M, SKUS, BY_CODE, WEEKLY, FLAGS, WSKU = null;
+let M, SKUS, BY_CODE, WEEKLY, FLAGS, WSKU = null, ALL_SKUS = null;
+/* article set picked in the sidebar: the whole studio shows only these articles (BY_CODE keeps all, for look-ups) */
+const SETS = [['all', 'All articles'], ['kvi', 'KVIs'], ['power', 'Power SKUs (Fast movers)'], ['soph', 'SOPH Import'], ['import', 'Import'], ['local', 'Local']];
+let SETK = (() => { try { const v = JSON.parse(localStorage.getItem('fps-set')); return SETS.some(([k]) => k === v) ? v : 'all'; } catch (e) { return 'all'; } })();
+const isSoph = (s) => /(^|[^A-Z])SOPH([^A-Z]|$)/i.test(s.name || '');
+const inSet = (s, k = SETK) => k === 'all' || (k === 'kvi' && s.role === 'KVI') || (k === 'power' && s.role === 'Fast mover') || (k === 'soph' && isSoph(s))
+  || (k === 'import' && !!s.imp && s.imp !== 'Local' && !isSoph(s)) || (k === 'local' && s.imp === 'Local');
+const inSetCode = (code) => { if (SETK === 'all') return true; const s = BY_CODE.get(code); return !!s && inSet(s); };
+function setPicker() {
+  SKUS = ALL_SKUS.filter((s) => inSet(s));
+  const sub = $('.brand-sub');
+  const sel = el('select', { class: 'brand-sel', id: 'set-pick', 'aria-label': 'Articles shown in the studio', onchange: (e) => {
+    SETK = e.target.value; try { localStorage.setItem('fps-set', JSON.stringify(SETK)); } catch (x) { /* storage blocked */ }
+    SKUS = ALL_SKUS.filter((s) => inSet(s));
+    if (SEL.code && !SKUS.some((x) => x.code === SEL.code)) Object.assign(SEL, { group: '', sub: '', sd: '', code: null });
+    buildNav(); render(); } },
+    SETS.map(([k, label]) => el('option', { value: k, selected: k === SETK || null }, `${label} (${fmt.n(ALL_SKUS.filter((s) => inSet(s, k)).length)})`)));
+  sub.replaceChildren(sel);
+}
 const PAGES = [
   ['Pricing', [['today', 'Today’s price', 'coin'], ['competitors', 'Competitor prices', 'tag'], ['elasticity', 'Price elasticity', 'curve'], ['forecast', 'Forecast & target', 'upload'],
     ['prices', 'Recommended price', 'tag'], ['simulator', 'Simulator', 'sliders'], ['final', 'Final price', 'layers']]],
@@ -619,7 +637,7 @@ const CV = Object.assign({ view: 'latest', heat: 'index' }, store.get('compview'
 const cvSave = () => store.set('compview', { view: CV.view, heat: CV.heat });
 function compRows(J) {   // KVIs in the chosen main group / sub group / short description / article
   const free = !SEL.group && !SEL.sub && !SEL.sd && !SEL.code;
-  return J.items.filter((r) => { const s = BY_CODE.get(r.Code); return s ? inSel(s) && (!SEL.code || s.code === SEL.code) : free; });
+  return J.items.filter((r) => { const s = BY_CODE.get(r.Code); if (!inSetCode(r.Code)) return false; return s ? inSel(s) && (!SEL.code || s.code === SEL.code) : free; });
 }
 function compLatestTable(rs, J, onPick) {   // latest survey per KVI, in the report's own unit
   const li = J.dates.length - 1;
@@ -1097,7 +1115,7 @@ V.prices = () => {
 function periodCard(all, days) {   // the planning week (fixed: today + 6 days), shown in one line
   if (!PW) return el('div', { class: 'banner warn' }, 'No weekly plan data (run scripts/build_studio_data.py): gains are for 52 weeks.');
   const g = d3.sum(all, (r) => r.pg), gc = d3.sum(all, (r) => r.pgc), fd = (d) => d3.utcFormat('%d %b %Y')(utc(d));
-  return el('div', { class: 'banner info' }, el('b', {}, `Planning week: ${fd(PER.from)} – ${fd(PER.to)}`), ` (${fmt.n(days)} days from today). Gains and units are for this week: GP ${fmt.usdSigned(g)}, cautious ${fmt.usdSigned(gc)}, all articles.`);
+  return el('div', { class: 'banner info' }, el('b', {}, `Planning week: ${fd(PER.from)} – ${fd(PER.to)}`), ` (${fmt.n(days)} days from today). Gains and units are for this week: GP ${fmt.usdSigned(g)}, cautious ${fmt.usdSigned(gc)}, ${SETK === 'all' ? 'all articles' : (SETS.find(([k]) => k === SETK) || [, ''])[1]}.`);
 }
 const SIM = { code: null, d: 0 };
 /* simulator, group mode: every article of a sub group or short description at once, over the planning week */
@@ -1609,7 +1627,7 @@ V.kvi = () => {
   function draw() {
     const J = KVI;
     if (!J) { out.replaceChildren(card('No KVI data yet', '', el('p', { class: 'note' }, 'Run scripts/kvi_competitor_model.py, or upload a weekly KVI report below.'), kviUpload(() => draw()))); return; }
-    const S = J.summary, Md = J.model, items = J.items, priced = items.filter((r) => r.Change_pct != null);
+    const S = J.summary, Md = J.model, items = J.items.filter((r) => inSetCode(r.Code)), priced = items.filter((r) => r.Change_pct != null);
     const gain = d3.sum(priced, (r) => r.GP_gain_USD), gainS = d3.sum(priced, (r) => r.GP_gain_cautious_USD);
     const raise = priced.filter((r) => r.Change_pct > 0.05).length, cut = priced.filter((r) => r.Change_pct < -0.05).length;
     const review = priced.filter((r) => /review/.test(r.Decision || '')).length;
@@ -1812,7 +1830,9 @@ boot().then(() => Promise.all(['meta', 'skus', 'weekly', 'flags'].map((n) => get
     SKUS = skus.rows.map((row) => Object.fromEntries(skus.columns.map((c, i) => [c, row[i]])));
     SKUS.forEach((s) => { s.code = String(s.code); s.chg = s.chg || 0; });
     BY_CODE = new Map(SKUS.map((s) => [s.code, s]));
+    ALL_SKUS = SKUS;
     if (M.selection) $('.brand-sub').textContent = M.selection.label;
+    setPicker();
     const art = new URLSearchParams(location.search).get('article'); const sa = art && BY_CODE.get(art);   // ?article=<code> selects it on Today's price / elasticity
     if (sa) Object.assign(SEL, { group: sa.group, sub: sa.sub, sd: sa.sd, code: sa.code });
     buildNav(); render();
