@@ -2,6 +2,8 @@
 get their own price, set by the model from how each class's customers react to price.
 
 Scope: imported articles (article master PurchaseType Import) on the shelf, with a plan price, cost and forecast.
+KVIs, Power SKUs (Fast movers) and SOPH (imported, sold per KG) keep one base price in every store: class prices only for the
+other imported articles.
 Store class: model_weekly Store_Class (= Formal Location Master 'ST CLASS': A, B, C, P).
 
 1. Class price sensitivity (per MainGroup, pooled over its imported articles)
@@ -119,6 +121,21 @@ dmap = cls.set_index("MainGroup")[["dA", "dB", "dP"]]
 # ---------- 2-3. class sensitivity per article and the best A / B prices ----------
 kvi = pd.read_parquet(ROOT / "clean" / "competitors" / "kvi_best_prices.parquet").assign(Code=lambda x: x.Code.astype(str)).set_index("Code") \
     if (ROOT / "clean" / "competitors" / "kvi_best_prices.parquet").exists() else pd.DataFrame()
+# one base price in every store for KVIs, Power SKUs (Fast movers) and SOPH (imported, sold per KG): class prices only for the other imports
+sel = pd.read_parquet(CL / "import_selection.parquet").assign(Code=lambda x: x.Code.astype(str)).set_index("Code")
+uom = m.drop_duplicates("Code").set_index("Code").SalesUOM.fillna("").str.upper()
+
+
+def group_of(code):
+    if (code in kvi.index and kvi.loc[code, "Change_pct"] == kvi.loc[code, "Change_pct"]) or sel.Role.get(code) == "KVI":
+        return "KVI"
+    if sel.Role.get(code) == "Fast mover":
+        return "Power SKU"
+    if uom.get(code) == "KG":
+        return "SOPH"
+    return "Other import"
+
+
 out = []
 for code, r in pl.iterrows():
     dd = dmap.loc[r.MainGroup] if r.MainGroup in dmap.index else pd.Series({"dA": b0.xA, "dB": b0.xB, "dP": b0.xP})
@@ -134,7 +151,7 @@ for code, r in pl.iterrows():
         up = min(up, 100 / kvi.loc[code, "Index_now"] - 1)
     lo = max(C / P - 1, -MAX_CUT, fl if fl == fl else -1)
     vcap = VOL_CAP.get(r.ABC, 0.15)
-    rec = {"Code": code, "Name": r.Name, "MainGroup": r.MainGroup, "SubGroup": r.SubGroup, "Sales_UOM": r.Sales_UOM, "Is_KVI": bool(is_kvi),
+    rec = {"Code": code, "Group": group_of(code), "Class_Pricing": group_of(code) == "Other import", "Name": r.Name, "MainGroup": r.MainGroup, "SubGroup": r.SubGroup, "Sales_UOM": r.Sales_UOM, "Is_KVI": bool(is_kvi),
            "Confidence": r.Confidence, "Shelf_Price_KZ": r.Shelf_Price_KZ, "Elasticity": r.Elasticity, "Base_Change_%": base_x * 100}
     for c in CLASSES:
         k_ = (r.Elasticity + dc[c] - avg) / r.Elasticity if r.Elasticity else 1.0   # class sensitivity relative to the chain
@@ -144,9 +161,10 @@ for code, r in pl.iterrows():
         rec[f"E_{c}"] = r.Elasticity * k_
         rec[f"Share_{c}_%"] = w[c] * 100
         units = lambda x: Bc * np.where(x > 0, (1 + x) ** eR, (1 + x) ** eC)
-        if c in ("C", "P") or Bc <= 0:
+        grp = group_of(code)
+        if c in ("C", "P") or Bc <= 0 or grp != "Other import":
             x = base_x
-            why = "base (plan price)" if c in ("C", "P") else "no sales in this class: base"
+            why = "base (plan price)" if c in ("C", "P") else f"{grp}: one base price in every store" if grp != "Other import" else "no sales in this class: base"
         elif fl == fl and fl > 0:
             x, why = max(base_x, float(np.ceil(fl * 100 - 1e-6) / 100)), "Sakidila +5% floor"
         else:
@@ -165,7 +183,7 @@ for code, r in pl.iterrows():
             why = ("same as C (same price sensitivity)" if abs(diff) < 1e-9 else f"C {base_x * 100:+.1f}% {'+' if diff > 0 else '-'} {abs(diff) * 100:.1f} pts for this class's price sensitivity") +                   (" (rise limit)" if abs(x - up) < 1e-6 and x > 0 else "") + (" (KVI: competitor median / +3%)" if is_kvi and abs(x - up) < 1e-6 else "")
         u0, u1 = float(units(np.array([0.0]))[0]), float(units(np.array([x]))[0])
         cur = r.Shelf_Price_KZ
-        if c in ("C", "P"):
+        if c in ("C", "P") or grp != "Other import" or abs(x - base_x) < 1e-9:       # the base: the plan's own rounded price
             newp = r.New_Shelf_Price_KZ if r.New_Shelf_Price_KZ == r.New_Shelf_Price_KZ else cur
         else:
             newp = R.round_shelf(cur, x * 100) if cur == cur and cur > 0 and abs(x) > 1e-9 else cur
@@ -188,7 +206,7 @@ for code, r in pl.iterrows():
 cp = pd.DataFrame(out)
 cp.to_parquet(CL / "class_prices.parquet", index=False)
 
-summ = {"articles": int(len(cp)), "stores": {c: int(stores_by_class.get(c, 0)) for c in CLASSES},
+summ = {"groups": {k: int(v) for k, v in cp.Group.value_counts().items()}, "class_priced": int(cp.Class_Pricing.sum()), "articles": int(len(cp)), "stores": {c: int(stores_by_class.get(c, 0)) for c in CLASSES},
         "sens_all": {c: round(float(b0["x" + c]), 3) for c in "ABP"}, "sens_all_se": {c: round(float(se0["x" + c]), 3) for c in "ABP"},
         "by_group": json.loads(cls.round(4).to_json(orient="records")),
         "gain_total": round(float(cp["GP_gain_total_$"].sum())), "gain_ab_vs_base": round(float(cp["GP_gain_AB_vs_base_$"].sum())),
@@ -202,7 +220,7 @@ with pd.ExcelWriter(OUT / "class_prices.xlsx") as xw:
                  columns=["Item", "Value"]).to_excel(xw, sheet_name="Summary", index=False)
     cp.round(3).to_excel(xw, sheet_name="Class prices", index=False)
     cls.round(4).to_excel(xw, sheet_name="Class sensitivity", index=False)
-cols = ["Code", "Name", "MainGroup", "SubGroup", "Sales_UOM", "Is_KVI", "Confidence", "Shelf_Price_KZ", "Base_Change_%"] + \
+cols = ["Code", "Group", "Class_Pricing", "Name", "MainGroup", "SubGroup", "Sales_UOM", "Is_KVI", "Confidence", "Shelf_Price_KZ", "Base_Change_%"] + \
        [f"{p}_{c}{s}" for c in CLASSES for p, s in [("Price", "_KZ"), ("Change", "_%"), ("Units", "_chg_%"), ("GP_gain", "_$"), ("E", ""), ("Share", "_%"), ("Why", "")]] + \
        ["GP_gain_total_$", "GP_gain_AB_vs_base_$"]
 cols = [c for c in cols if c in cp.columns]

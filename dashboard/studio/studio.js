@@ -1073,7 +1073,7 @@ function perVals(code) {   // sums over the days of each forecast week that fall
 }
 V.prices = () => {
   if (PW === undefined) { loadPW().then(() => render()); return [head('Step 5', 'Recommended price', 'Loading…')]; }
-  const clsOn = SETK === 'import' || SETK === 'soph';                  // store-class price sets exist for imported articles
+  const clsOn = SETK === 'import';                                    // store-class price sets: only the other imports (not KVI, Power SKU, SOPH)
   if (clsOn && CP === undefined) { loadCP().then(() => render()); return [head('Step 5', 'Recommended price', 'Loading…')]; }
   const qc = new URLSearchParams(location.search).get('cls'); if (qc && clsOn && !PL.qcDone) { PL.cls = qc; PL.qcDone = true; }   // ?cls=A deep link
   if (!clsOn || !['A', 'B', 'C', 'P'].includes(PL.cls)) PL.cls = '';
@@ -1083,7 +1083,7 @@ V.prices = () => {
   const plSec = el('section', { class: 'card xr-card pl-card' }), plView = xrView(plSec);
   const cpBy = clsOn && CP ? new Map(CP.items.map((x) => [x.Code, x])) : new Map();
   const all = planRows().map((r) => { const o = Object.assign({}, r, PW ? perVals(r.code) : { pg: r.gain, pgc: r.gain_c, pun: 0, pu1: 0 });
-    const k = PL.cls && PL.plan !== 'custom' ? cpBy.get(r.code) : null;               // one store class: its own price set
+    const k0 = PL.cls && PL.plan !== 'custom' ? cpBy.get(r.code) : null, k = k0 && k0.Class_Pricing ? k0 : null;   // one store class: its own price set (other imports)
     if (k) { const c = PL.cls, f = PW ? perShare(r.code) : 1, sh = (k[`Share_${c}_%`] || 0) / 100, d = k[`Change_${c}_%`] || 0;
       Object.assign(o, { chg: +d.toFixed(2), new_price: k[`Price_${c}_KZ`], pg: (k[`GP_gain_${c}_$`] || 0) * f, pgc: (k[`GP_gain_${c}_$`] || 0) * f * 0.9, pun: o.pun * sh, pu1: o.pun * sh * (1 + (k[`Units_${c}_chg_%`] || 0) / 100),
         m_new: o.p_net ? (o.p_net * (1 + d / 100) - o.cost) / (o.p_net * (1 + d / 100)) * 100 : o.m_new, cls_note: k[`Why_${c}`] }); }
@@ -1117,7 +1117,7 @@ V.prices = () => {
   later(refresh);
   return [head('Step 5', 'Recommended price', 'Today’s shelf price and the recommended price for every active article, with its expected effect. Click a row for the full detail.', planSeg, exportBtn),
     PL.cls ? el('div', { class: 'banner info' }, el('b', {}, `Class ${PL.cls} stores`), PL.cls === 'A' || PL.cls === 'B'
-      ? ` (${CP.summary.stores[PL.cls]} stores): their own price set from how their customers react to price. Units and gain are for this class’s sales only. See Store class prices for the details.`
+      ? ` (${CP.summary.stores[PL.cls]} stores): their own price set for the other imported articles, from how their customers react to price; KVIs, Power SKUs and SOPH keep one base price in every store. Units and gain are for this class’s sales only (base articles: whole chain). See Store class prices for the details.`
       : ` (${CP.summary.stores[PL.cls]} stores): the base price (the plan’s recommended price). Units and gain are for this class’s sales only.`) : null,
     PL.plan === 'custom' ? el('div', { class: 'banner info' }, `Showing your plan from the Forecast & target page: ${fmt.n(FC.result.rises)} rises, gain ${fmt.usd(FC.result.gain)} a year. It is built from each article’s own sales, without brand switching or price endings.`) : null,
     periodCard(all, days),
@@ -1446,14 +1446,15 @@ function loadCP() { return CP !== undefined ? Promise.resolve(CP) : getJSON('dat
 const CPV = Object.assign({ only: 'diff', q: '' }, store.get('cpview', {}));
 V.classes = () => {
   if (CP === undefined) { loadCP().then(() => render()); return [head('Imported articles', 'Store class prices', 'Loading…')]; }
-  const H = head('Imported articles', 'Store class prices', 'Three price sets for imported articles: class C and P stores keep the plan’s price (the base); class A and class B stores get their own price, set by the model from how each class’s customers react to price.');
+  const H = head('Imported articles', 'Store class prices', 'Price sets by store class for the other imported articles (not KVIs, Power SKUs or SOPH, which keep one base price in every store): class C and P stores keep the plan’s price (the base); class A and class B stores get their own price, set by the model from how each class’s customers react to price.');
   if (!CP) return [H, el('div', { class: 'banner warn' }, 'No class prices yet: run python scripts/class_prices.py.')];
-  const S = CP.summary, items = CP.items.filter((r) => inSetCode(r.Code));
+  const S = CP.summary, items = CP.items.filter((r) => r.Class_Pricing && inSetCode(r.Code));
+  const G = S.groups || {};
   const sens = (c) => `${S.sens_all[c] > 0 ? 'less' : 'more'} sensitive than C (${S.sens_all[c] >= 0 ? '+' : ''}${fmt.n(S.sens_all[c], 2)} ± ${fmt.n(S.sens_all_se[c], 2)})`;
   const sig = (c) => Math.abs(S.sens_all[c]) > 2 * S.sens_all_se[c];
   const dA = items.filter((r) => Math.abs(r['Change_A_%'] - r['Base_Change_%']) > 0.05), dB = items.filter((r) => Math.abs(r['Change_B_%'] - r['Base_Change_%']) > 0.05);
   const kp = el('div', { class: 'kpis' },
-    kpi('Imported articles priced', fmt.n(items.length), `on the shelf · stores A ${S.stores.A} · B ${S.stores.B} · C ${S.stores.C} · P ${S.stores.P}`),
+    kpi('Imported articles with class prices', fmt.n(items.length), `other imports on the shelf · KVIs ${fmt.n(G.KVI || 0)}, Power SKUs ${fmt.n(G['Power SKU'] || 0)} and SOPH ${fmt.n(G.SOPH || 0)} keep one base price`),
     kpi('Class A price differs from C', fmt.n(dA.length), `A customers ${sig('A') ? '' : 'about as '}${sens('A')}`, dA.length ? 'up' : ''),
     kpi('Class B price differs from C', fmt.n(dB.length), `B customers ${sig('B') ? sens('B') : `react like C (${fmt.n(S.sens_all.B, 2)} ± ${fmt.n(S.sens_all_se.B, 2)})`}`),
     kpi('Extra GP from class prices', fmt.usdSigned(d3.sum(items, (r) => r['GP_gain_AB_vs_base_$'] || 0)), 'a year, A and B prices against giving them the base price', 'up'));
@@ -1477,7 +1478,7 @@ V.classes = () => {
       { key: 'E_A', h: 'Sensitivity A / B / C', num: true, f: (r) => `${fmt.n(r.E_A, 2)} / ${fmt.n(r.E_B, 2)} / ${fmt.n(r.E_C, 2)}` },
       { key: 'GP_gain_AB_vs_base_$', h: 'Extra GP/yr', num: true, f: (r) => el('span', { class: r['GP_gain_AB_vs_base_$'] > 0.5 ? 'up' : r['GP_gain_AB_vs_base_$'] < -0.5 ? 'down' : '' }, Math.abs(r['GP_gain_AB_vs_base_$']) < 0.5 ? '–' : fmt.usdSigned(r['GP_gain_AB_vs_base_$'])) }] });
   t.classList.add('kvi-tbl');
-  const only = el('div', { class: 'seg' }, [['diff', `A or B differs from C (${fmt.n(items.filter((r) => Math.abs(r['Change_A_%'] - r['Base_Change_%']) > 0.05 || Math.abs(r['Change_B_%'] - r['Base_Change_%']) > 0.05).length)})`], ['all', `All imported (${fmt.n(items.length)})`]].map(([k, label]) =>
+  const only = el('div', { class: 'seg' }, [['diff', `A or B differs from C (${fmt.n(items.filter((r) => Math.abs(r['Change_A_%'] - r['Base_Change_%']) > 0.05 || Math.abs(r['Change_B_%'] - r['Base_Change_%']) > 0.05).length)})`], ['all', `All other imports (${fmt.n(items.length)})`]].map(([k, label]) =>
     el('button', { 'aria-pressed': String(CPV.only === k), onclick: () => { CPV.only = k; store.set('cpview', CPV); render(); } }, label)));
   const csv = el('button', { class: 'btn', onclick: () => csvDownload('fresmart_store_class_prices.csv', [['Code', 'Code'], ['Article', 'Name'], ['MainGroup', 'MainGroup'], ['SubGroup', 'SubGroup'], ['Sales UOM', 'Sales_UOM'], ['KVI', 'Is_KVI'], ['Shelf price today Kz', 'Shelf_Price_KZ'],
     ['Class C and P price Kz', 'Price_C_KZ'], ['Class C and P change %', 'Change_C_%'], ['Class A price Kz', 'Price_A_KZ'], ['Class A change %', 'Change_A_%'], ['Class B price Kz', 'Price_B_KZ'], ['Class B change %', 'Change_B_%'],
