@@ -559,8 +559,7 @@ function todaySelection() {
       xrTopScroll(tbl);
     }
     draw();
-    sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Import cost report'),
-      el('p', { class: 'sub' }, `${fmt.n(rs.length)} of ${fmt.n(rows.length)} articles in ${cr.source}, saved ${cr.file_date}${out ? ` (${fmt.n(out)} local articles are not in this report)` : ''}. Columns as in the report. Click a row for the article; Esc leaves full screen. Competitor prices: next step.`))),
+    sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Import cost report'))),
       bar, tbl);
     view.apply();
     crBox.append(sec); });
@@ -1861,10 +1860,7 @@ function render() {
   $('#crumb').textContent = TITLES[id];
   const c = $('#content'); const kids = V[id]().filter(Boolean);
   if (FLOW.includes(id)) { kids.unshift(flowBar(id)); if (NOTICE) kids.splice(1, 0, el('div', { class: 'banner warn' }, NOTICE)); kids.push(flowFoot(id)); }
-  if (M.selection) { const S = M.selection; kids.splice(FLOW.includes(id) ? 1 : 0, 0, el('div', { class: 'banner info sel-banner' },
-    el('b', {}, `${S.label}: ${fmt.n(S.skus)} articles`), ` (${Object.entries(S.roles).map(([k, v]) => `${v} ${k}${v > 1 && k !== 'KVI' ? 's' : k === 'KVI' ? 's' : ''}`).join(', ')}). Shelf prices from Azure, ${S.price_date}. `,
-    S.reprice ? `${fmt.n(S.reprice)} articles changed price after the plan was built (${S.plan_price_date}) and are marked Re-price until the optimiser is re-run. ` : `Plan re-optimised on these prices with price elasticity from ${S.elasticity_date || 'sales to 2 Nov 2026'}. `,
-    'Limits and the store test are whole-chain.')); }
+
   NOTICE = ''; c.replaceChildren(...kids); window.scrollTo(0, 0); $('.side').classList.remove('open');
 }
 let rT; addEventListener('resize', () => { clearTimeout(rT); rT = setTimeout(render, 180); });
