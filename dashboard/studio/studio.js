@@ -1073,11 +1073,21 @@ function perVals(code) {   // sums over the days of each forecast week that fall
 }
 V.prices = () => {
   if (PW === undefined) { loadPW().then(() => render()); return [head('Step 5', 'Recommended price', 'Loading…')]; }
+  const clsOn = SETK === 'import' || SETK === 'soph';                  // store-class price sets exist for imported articles
+  if (clsOn && CP === undefined) { loadCP().then(() => render()); return [head('Step 5', 'Recommended price', 'Loading…')]; }
+  const qc = new URLSearchParams(location.search).get('cls'); if (qc && clsOn && !PL.qcDone) { PL.cls = qc; PL.qcDone = true; }   // ?cls=A deep link
+  if (!clsOn || !['A', 'B', 'C', 'P'].includes(PL.cls)) PL.cls = '';
   if (PW) perFix();
   if (PL.plan === 'custom' && !FC.result) PL.plan = 'official';
   PL.wave = ''; PL.conf = '';   // no wave / confidence filter on this page
   const plSec = el('section', { class: 'card xr-card pl-card' }), plView = xrView(plSec);
-  const all = planRows().map((r) => Object.assign({}, r, PW ? perVals(r.code) : { pg: r.gain, pgc: r.gain_c, pun: 0, pu1: 0 }));
+  const cpBy = clsOn && CP ? new Map(CP.items.map((x) => [x.Code, x])) : new Map();
+  const all = planRows().map((r) => { const o = Object.assign({}, r, PW ? perVals(r.code) : { pg: r.gain, pgc: r.gain_c, pun: 0, pu1: 0 });
+    const k = PL.cls && PL.plan !== 'custom' ? cpBy.get(r.code) : null;               // one store class: its own price set
+    if (k) { const c = PL.cls, f = PW ? perShare(r.code) : 1, sh = (k[`Share_${c}_%`] || 0) / 100, d = k[`Change_${c}_%`] || 0;
+      Object.assign(o, { chg: +d.toFixed(2), new_price: k[`Price_${c}_KZ`], pg: (k[`GP_gain_${c}_$`] || 0) * f, pgc: (k[`GP_gain_${c}_$`] || 0) * f * 0.9, pun: o.pun * sh, pu1: o.pun * sh * (1 + (k[`Units_${c}_chg_%`] || 0) / 100),
+        m_new: o.p_net ? (o.p_net * (1 + d / 100) - o.cost) / (o.p_net * (1 + d / 100)) * 100 : o.m_new, cls_note: k[`Why_${c}`] }); }
+    return o; });
   const days = PW ? Math.round((utc(PER.to) - utc(PER.from)) / dayMs) + 1 : 364;
   const count = el('span', { class: 'count' });
   const filt = () => all.filter((s) => (!PL.q || s.name.toLowerCase().includes(PL.q) || s.code.includes(PL.q)) && inSel(s, PL) && (!PL.wave || s.wave === PL.wave)
@@ -1096,7 +1106,7 @@ V.prices = () => {
   const sel = (key, label, opts) => el('select', { class: 'sel', 'aria-label': label, onchange: (e) => { PL[key] = e.target.value; refresh(); } }, el('option', { value: '' }, label), opts.map((o) => el('option', { value: o, selected: PL[key] === o || null }, o)));
   const exportBtn = el('button', { class: 'btn', onclick: () => csvDownload(PL.plan === 'custom' ? 'fresmart_recommended_prices_your_plan.csv' : 'fresmart_recommended_prices.csv', [['Code', 'code'], ['Article', 'name'], ['MainGroup', 'group'], ['SubGroup', 'sub'],
     ['ShortDesc', 'sd'], ['Shelf price today Kz', 'price'], ['Recommended price Kz', (r) => (r.chg ? r.new_price : r.price)], ['Change %', (r) => r.chg.toFixed(2)], ['Units change %', 'units_chg'], ['Margin now %', 'm_now'], ['Margin new %', 'm_new'],
-    ['Period start', () => PER.from], ['Period end', () => PER.to], ['GP gain in period USD', (r) => Math.round(r.pg)], ['GP gain in period cautious USD', (r) => Math.round(r.pgc)], ['Units in period today', (r) => Math.round(r.pun)], ['Units in period new price', (r) => Math.round(r.pu1)], ['GP gain 52w USD', 'gain'], ['Confidence', 'conf'], ['Wave', 'wave'], ['Role', 'role'], ['Import', 'imp'], ['Price date', 'price_date'], ['Reason', 'reason']], filt()) }, '↓ Export CSV');
+    ['Store class', () => PL.cls ? `Class ${PL.cls}` : 'All stores'], ['Period start', () => PER.from], ['Period end', () => PER.to], ['GP gain in period USD', (r) => Math.round(r.pg)], ['GP gain in period cautious USD', (r) => Math.round(r.pgc)], ['Units in period today', (r) => Math.round(r.pun)], ['Units in period new price', (r) => Math.round(r.pu1)], ['GP gain 52w USD', 'gain'], ['Confidence', 'conf'], ['Wave', 'wave'], ['Role', 'role'], ['Import', 'imp'], ['Price date', 'price_date'], ['Reason', 'reason']], filt()) }, '↓ Export CSV');
   const planSeg = el('div', { class: 'seg' }, el('button', { 'aria-pressed': String(PL.plan === 'official'), onclick: () => { PL.plan = 'official'; render(); } }, 'Official plan'),
     el('button', { 'aria-pressed': String(PL.plan === 'custom'), disabled: FC.result ? null : true, title: FC.result ? null : 'Build a plan on the Forecast & target page first', onclick: () => { PL.plan = 'custom'; render(); } }, 'Your plan'));
   const hier = el('div', {});
@@ -1106,11 +1116,18 @@ V.prices = () => {
     chip('dir', 'flags', 'Changes with flags', all.filter((s) => s.chg && s.flags > 0).length), chip('dir', 'off', 'Not on shelf', all.filter((s) => !s.shelf).length), chip('dir', 'all', 'All', all.length));
   later(refresh);
   return [head('Step 5', 'Recommended price', 'Today’s shelf price and the recommended price for every active article, with its expected effect. Click a row for the full detail.', planSeg, exportBtn),
+    PL.cls ? el('div', { class: 'banner info' }, el('b', {}, `Class ${PL.cls} stores`), PL.cls === 'A' || PL.cls === 'B'
+      ? ` (${CP.summary.stores[PL.cls]} stores): their own price set from how their customers react to price. Units and gain are for this class’s sales only. See Store class prices for the details.`
+      : ` (${CP.summary.stores[PL.cls]} stores): the base price (the plan’s recommended price). Units and gain are for this class’s sales only.`) : null,
     PL.plan === 'custom' ? el('div', { class: 'banner info' }, `Showing your plan from the Forecast & target page: ${fmt.n(FC.result.rises)} rises, gain ${fmt.usd(FC.result.gain)} a year. It is built from each article’s own sales, without brand switching or price endings.`) : null,
     periodCard(all, days),
     (plView.apply(), plSec.append(hier, dirChips,
       el('div', { class: 'toolbar' }, el('input', { class: 'inp grow', type: 'search', placeholder: 'Search name or code', value: PL.q, oninput: (e) => { PL.q = e.target.value.trim().toLowerCase(); refresh(); } }),
-        M.selection ? sel('role', 'All roles', ['KVI', 'Fast mover', 'Medium mover']) : null, count, plView.btns),
+        M.selection ? sel('role', 'All roles', ['KVI', 'Fast mover', 'Medium mover']) : null,
+        clsOn && CP ? el('select', { class: 'sel cls-sel', 'aria-label': 'Store class', title: 'Store class price set (imported articles)', onchange: (e) => { PL.cls = e.target.value; render(); } },
+          [['', 'All stores (base price)'], ['A', `Class A stores (${CP.summary.stores.A})`], ['B', `Class B stores (${CP.summary.stores.B})`], ['C', `Class C stores (${CP.summary.stores.C}, base)`], ['P', `Class P stores (${CP.summary.stores.P}, base)`]]
+            .map(([v, label]) => el('option', { value: v, selected: PL.cls === v || null }, label))) : null,
+        count, plView.btns),
       table), plSec)];
 };
 
