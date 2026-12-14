@@ -90,7 +90,7 @@ const TITLES = Object.fromEntries(PAGES.flatMap(([, ps]) => ps.map(([id, t]) => 
 function measure(box, h) { const w = Math.max(280, box.clientWidth || box.parentElement.clientWidth || 600); return { w, h }; }
 
 /* time series: series [{name, values, color, width, dash}], band {lo, hi, color} */
-function lineChart(box, { dates, series, band, yfmt = (v) => fmt.n(v), h = 280, zero = false }) {
+function lineChart(box, { dates, series, band, yfmt = (v) => fmt.n(v), h = 280, zero = false, mark = null, markLabel = '' }) {
   box.replaceChildren();
   const { w } = measure(box, h);
   const m = { t: 12, r: 16, b: 28, l: 56 };
@@ -104,6 +104,8 @@ function lineChart(box, { dates, series, band, yfmt = (v) => fmt.n(v), h = 280, 
   svg.append('g').attr('class', 'ax').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(yfmt).tickSize(0)).call((g) => g.select('.domain').remove()).selectAll('text').attr('dx', -6);
   svg.append('g').attr('class', 'ax').attr('transform', `translate(0,${h - m.b})`).call(d3.axisBottom(x).ticks(Math.min(8, w / 110)).tickFormat(d3.utcFormat('%b %y')).tickSizeOuter(0));
   if (zero) svg.append('line').attr('x1', m.l).attr('x2', w - m.r).attr('y1', y(0)).attr('y2', y(0)).attr('stroke', 'var(--plum-200)');
+  if (mark) { const xm = x(mark); svg.append('line').attr('x1', xm).attr('x2', xm).attr('y1', m.t).attr('y2', h - m.b).attr('stroke', 'var(--bad)').attr('stroke-dasharray', '4 3').attr('stroke-width', 1.5);
+    if (markLabel) svg.append('text').attr('class', 'lbl-strong').attr('x', xm + 6).attr('y', m.t + 10).text(markLabel); }
   if (band) svg.append('path').datum(dates.map((d, i) => [d, band.lo[i], band.hi[i]])).attr('fill', band.color || 'var(--plum-100)').attr('opacity', .8)
     .attr('d', d3.area().x((d) => x(d[0])).y0((d) => y(d[1])).y1((d) => y(d[2])));
   series.forEach((s) => svg.append('path').datum(s.values).attr('fill', 'none').attr('stroke', s.color).attr('stroke-width', s.width || 2)
@@ -1311,7 +1313,101 @@ V.rollout = () => {
       { h: 'Gain, likely', num: 1, f: (r) => el('b', {}, fmt.usd(r['GP_gain_likely_$'])) }, { h: 'Cautious', num: 1, f: (r) => fmt.usd(r['GP_gain_cautious_$']) }, { h: 'Units', num: 1, f: (r) => fmt.pct(r['Units_change_%']) }] }))];
 };
 
+let MON;
+function loadMon() { return MON !== undefined ? Promise.resolve(MON) : getJSON('data/monitor.json').then((j) => { MON = j; return j; }).catch(() => { MON = null; return null; }); }
+const MV = Object.assign({ tab: 'live', status: 'measured', dir: '', q: '', key: null }, store.get('monview', {}));
+const monSave = () => store.set('monview', { tab: MV.tab, status: MV.status, dir: MV.dir, key: MV.key });
+const MON_TONE = { 'On track': 'ok', 'Better than expected': 'plum', 'Worse than expected': 'bad', 'Supply change': 'warn', 'Too recent': '', 'Not enough sales before': '', 'No price sensitivity': '' };
+function monGraph(r, box) {   // weekly units (actual and expected) and price around one change
+  const S = MON.series[`${r.code}|${r.date}`]; if (!S) { box.replaceChildren(el('p', { class: 'note' }, 'No weekly data for this change.')); return; }
+  const ds = S.weeks.map((d) => new Date(d + 'T00:00:00Z')), mk = new Date(S.step + 'T00:00:00Z');
+  const u = el('div', { class: 'chart' }), p = el('div', { class: 'chart' });
+  box.replaceChildren(card(r.name, `${r.code} · ${r.group} › ${r.sub} · price ${fmt.pct(r.chg, 1)} in the week of ${fmt.date(r.date)} · ${r.status}`,
+    el('div', { class: 'kpis' },
+      kpi('Units a week', `${fmt.n(r.u_before, 0)} → ${fmt.n(r.u_after, 0)}`, `4 weeks before → weeks 2-5 after`),
+      r.stores_before != null ? kpi('Stores selling a week', `${fmt.n(r.stores_before)} → ${fmt.n(r.stores_after)}`, r.status === 'Supply change' ? 'a supply change, not the price: left out of the verdicts' : 'supply steady', r.status === 'Supply change' ? 'warnc' : '') : null,
+      kpi('Units change', fmt.pct(r.actual, 1), `expected ${fmt.pct(r.expected, 1)} (price sensitivity ${fmt.n(r.elast, 2)}, market ${fmt.pct(r.market, 1)})`, r.gap > MON.summary.band ? 'up' : r.gap < -MON.summary.band ? 'down' : ''),
+      kpi('Difference', r.gap == null ? '–' : `${r.gap > 0 ? '+' : ''}${fmt.n(r.gap, 1)} pts`, `on track within ±${fmt.n(MON.summary.band, 0)} pts (normal weekly noise)`),
+      kpi('Gross profit a week', `${fmt.usd(r.gp_before)} → ${fmt.usd(r.gp_after)}`, `after IVA · ${fmt.usdSigned(r.gp_chg)} a week`, r.gp_chg > 0 ? 'up' : r.gp_chg < 0 ? 'down' : '')),
+    el('div', { class: 'grid-2' }, el('div', {}, el('div', { class: 'section-t' }, 'Units a week'), u,
+      el('div', { class: 'legend' }, el('span', {}, el('i', { style: 'background:var(--plum)' }), 'Actual'), el('span', {}, el('i', { style: 'background:var(--gold-400)' }), 'Expected (before level × price effect × market)'), el('span', {}, el('i', { style: 'background:var(--bad)' }), 'Price change'))),
+      el('div', {}, el('div', { class: 'section-t' }, 'Price per unit (Kz, with IVA)'), p,
+        el('div', { class: 'legend' }, el('span', {}, el('i', { style: 'background:var(--navy)' }), 'Regular shelf price'), el('span', {}, el('i', { style: 'background:var(--plum-200)' }), 'Price paid (after markdowns)')))),
+    r.note ? el('p', { class: 'note' }, `Note: ${r.note}.`) : null));
+  requestAnimationFrame(() => {
+    lineChart(u, { dates: ds, h: 260, mark: mk, markLabel: fmt.pct(r.chg, 1), series: [{ name: 'Actual units', values: S.units, color: 'var(--plum)', width: 2.6 }, { name: 'Expected units', values: S.expected, color: 'var(--gold-400)', width: 2, dash: '5 4' }] });
+    lineChart(p, { dates: ds, h: 260, mark: mk, yfmt: (v) => fmt.n(v, 0), series: [{ name: 'Regular price', values: S.regular, color: 'var(--navy)', width: 2.4 }, { name: 'Price paid', values: S.price, color: 'var(--plum-200)', width: 2 }] });
+  });
+}
 V.monitoring = () => {
+  if (MON === undefined) { loadMon().then(() => render()); return [head('Track the plan', 'Monitoring', 'Loading…')]; }
+  const out = [head('Track the plan', 'Monitoring', 'How each article performed after its price changed: units and gross profit before and after, against what the model expected. Click a row for its graph.')];
+  const tabs = el('div', { class: 'seg', role: 'group', 'aria-label': 'View' }, [['live', 'Price changes in the stores'], ['plan', 'Plan changes (not live yet)'], ['forecast', 'Plan forecast']].map(([k, label]) =>
+    el('button', { 'aria-pressed': String(MV.tab === k), onclick: () => { MV.tab = k; monSave(); render(); } }, label)));
+  out.push(el('div', { class: 'toolbar' }, tabs));
+  if (MV.tab === 'forecast') return out.concat(monForecast());
+  if (MV.tab === 'plan') return out.concat(monPlan());
+  if (!MON) return out.concat(el('div', { class: 'banner warn' }, 'No monitoring data yet: run python scripts/build_monitoring.py.'));
+  const S = MON.summary, band = S.band;
+  const all = MON.rows.filter((r) => inSetCode(r.code));
+  const ra = S.rises_agg, ca = S.cuts_agg;
+  const meas = all.filter((r) => r.gap != null && r.status !== 'Supply change');
+  out.push(el('div', { class: 'kpis' },
+    kpi('Price changes tracked', fmt.n(all.length), `${fmt.n(new Set(all.map((r) => r.code)).size)} articles · ${fmt.date(S.from)} – ${fmt.date(S.to)}, sales to ${fmt.date(S.sales_to)}`),
+    kpi('On track', fmt.n(meas.filter((r) => r.status === 'On track').length), `within ±${fmt.n(band, 0)} pts of the expected units (normal weekly noise)`, 'up'),
+    kpi('Better than expected', fmt.n(meas.filter((r) => r.status === 'Better than expected').length), 'more units than the model expected'),
+    kpi('Worse than expected', fmt.n(meas.filter((r) => r.status === 'Worse than expected').length), 'fewer units than expected: look first', 'down'),
+    kpi('Gross profit a week', fmt.usdSigned(d3.sum(meas, (r) => r.gp_chg || 0)), 'after vs before, all measured changes', d3.sum(meas, (r) => r.gp_chg || 0) >= 0 ? 'up' : 'down')));
+  const aggCard = (t, a) => !a ? null : el('div', { class: 'mon-agg' }, el('div', { class: 'section-t' }, `${t}: ${fmt.n(a.n)} changes, average ${fmt.pct(a.avg_chg, 1)}`),
+    barList([{ label: 'Units, actual', value: Math.abs(a.actual), text: fmt.pct(a.actual, 1), cls: '' }, { label: 'Units, expected', value: Math.abs(a.expected), text: fmt.pct(a.expected, 1), cls: 'gold' }], { max: Math.max(Math.abs(a.actual), Math.abs(a.expected), 1) }),
+    el('p', { class: 'note' }, `Gross profit a week ${fmt.usd(a.gp_before)} → ${fmt.usd(a.gp_after)} (${fmt.pct((a.gp_after / a.gp_before - 1) * 100, 1)}).`));
+  out.push(card('All changes together', `Volume-weighted, so the weekly noise of single articles averages out (whole history, not filtered; supply changes left out). Customers reacted about ${ra && ra.expected ? fmt.n(ra.actual / ra.expected, 1) : '–'}× more than the model expected in the first weeks after a rise, yet gross profit still went up.`,
+    el('div', { class: 'grid-2' }, aggCard('Price rises', ra), aggCard('Price cuts', ca))));
+  const graph = el('div', {});
+  const pick = (r, scroll) => { MV.key = `${r.code}|${r.date}`; monSave(); monGraph(r, graph); if (scroll !== false) graph.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  const stOk = (r, v) => !v || (v === 'measured' ? r.gap != null && r.status !== 'Supply change' : r.status === v);
+  const filt = () => all.filter((r) => stOk(r, MV.status) && (!MV.dir || (MV.dir === 'up' ? r.chg > 0 : r.chg < 0)) && (!MV.q || r.name.toLowerCase().includes(MV.q) || r.code.includes(MV.q)));
+  const arrow = (a, b, f) => a == null ? '–' : `${f(a)} → ${f(b)}`;
+  const table = dataTable({ rows: filt(), pageSize: 50, sort: { k: 'date', dir: -1 }, onRow: pick, rowKey: (r) => `${r.code}|${r.date}`, hi: (r) => MV.key === `${r.code}|${r.date}`,
+    groups: [['Price change', 4, 0], ['Units a week', 4, 1], ['Gross profit a week', 2, 3], ['', 1, 4]],
+    cols: [
+      { key: 'name', h: 'Article', cls: 'kvi-name', f: (r) => el('div', {}, el('div', {}, r.name), el('div', { class: 'muted', style: 'font-size:11.5px' }, `${r.sub} · ${r.code}`)) },
+      { key: 'date', h: 'Week', f: (r) => d3.utcFormat('%d %b %y')(new Date(r.date)) },
+      { key: 'chg', h: 'Change', num: true, f: (r) => chgPill(r.chg) },
+      { key: 'p_before', h: 'Price / unit', num: true, f: (r) => arrow(r.p_before, r.p_after, (v) => fmt.n(v, 0)) },
+      { key: 'u_before', h: 'Before → after', num: true, f: (r) => arrow(r.u_before, r.u_after, (v) => fmt.n(v, 0)) },
+      { key: 'actual', h: 'Actual', num: true, f: (r) => r.actual == null ? '–' : el('b', {}, fmt.pct(r.actual, 1)) },
+      { key: 'expected', h: 'Expected', num: true, f: (r) => fmt.pct(r.expected, 1) },
+      { key: 'gap', h: 'Difference', num: true, f: (r) => r.gap == null ? '–' : el('span', { class: r.gap > band ? 'up' : r.gap < -band ? 'down' : '' }, `${r.gap > 0 ? '+' : ''}${fmt.n(r.gap, 1)} pts`) },
+      { key: 'gp_before', h: 'Before → after', num: true, f: (r) => arrow(r.gp_before, r.gp_after, (v) => fmt.usd(v)) },
+      { key: 'gp_chg', h: 'Change', num: true, f: (r) => r.gp_chg == null ? '–' : el('span', { class: r.gp_chg > 0 ? 'up' : r.gp_chg < 0 ? 'down' : '' }, fmt.usdSigned(r.gp_chg)) },
+      { key: 'status', h: 'Status', f: (r) => pill(r.status, MON_TONE[r.status] || '') }] });
+  table.classList.add('kvi-tbl');
+  const refresh = () => table.update(filt());
+  const chips = (key, opts) => el('div', { class: 'chips' }, opts.map(([v, label]) => el('button', { class: 'chip', 'aria-pressed': String(MV[key] === v), onclick: (e) => { MV[key] = v; monSave(); e.currentTarget.parentElement.querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', String(c === e.currentTarget))); refresh(); } },
+    label, el('span', { class: 'n' }, fmt.n(all.filter((r) => key === 'status' ? stOk(r, v) : (!v || (v === 'up' ? r.chg > 0 : r.chg < 0))).length)))));
+  const csv = el('button', { class: 'btn', onclick: () => csvDownload('fresmart_price_change_monitoring.csv', [['Code', 'code'], ['Article', 'name'], ['MainGroup', 'group'], ['SubGroup', 'sub'], ['Week', 'date'], ['Change %', 'chg'],
+    ['Price per unit before', 'p_before'], ['Price per unit after', 'p_after'], ['Units a week before', 'u_before'], ['Units a week after', 'u_after'], ['Units actual %', 'actual'], ['Units expected %', 'expected'], ['Market %', 'market'],
+    ['Difference pts', 'gap'], ['GP a week before USD', 'gp_before'], ['GP a week after USD', 'gp_after'], ['GP change a week USD', 'gp_chg'], ['Status', 'status'], ['Note', 'note']], filt()) }, '↓ CSV');
+  out.push(el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Every price change and how the article did'),
+    el('p', { class: 'sub' }, `Units: the 4 weeks before vs weeks 2–5 after (the change week and the next are the shelf transition). Expected = the article’s price sensitivity × the market move of its sub group. Difference within ±${fmt.n(band, 0)} pts is on track: half of all 4-week windows move that much with no price change. Click a row for its graph.`)), csv),
+    el('div', { class: 'toolbar' }, el('input', { class: 'inp grow', type: 'search', placeholder: 'Search article or code', value: MV.q, oninput: (e) => { MV.q = e.target.value.trim().toLowerCase(); refresh(); } })),
+    chips('status', [['measured', 'Measured'], ['', 'All'], ['On track', 'On track'], ['Better than expected', 'Better'], ['Worse than expected', 'Worse'], ['Supply change', 'Supply change'], ['Too recent', 'Too recent']]),
+    chips('dir', [['', 'Rises and cuts'], ['up', 'Rises'], ['down', 'Cuts']]), table), graph);
+  const cur = MV.key && all.find((r) => `${r.code}|${r.date}` === MV.key) || meas.slice().sort((a, b) => Math.abs(b.gp_chg || 0) - Math.abs(a.gp_chg || 0))[0];
+  if (cur) later(() => pick(cur, false));
+  return out;
+};
+function monPlan() {   // the plan's changes: not in the stores yet; filled in once they are live and new sales are loaded
+  const rows = SKUS.filter((s) => s.chg).sort((a, b) => b.gain - a.gain);
+  const t = dataTable({ rows, pageSize: 50, sort: { k: 'gain', dir: -1 }, onRow: (r) => openSku(r.code), cols: [
+    { h: 'Article', key: 'name', f: artCell }, { h: 'Today', key: 'price', num: 1, f: (r) => fmt.kz(r.price) }, { h: 'New price', key: 'new_price', num: 1, f: (r) => fmt.kz(r.new_price) },
+    { h: 'Change', key: 'chg', num: 1, f: (r) => chgPill(r.chg) }, { h: 'Expected units', key: 'units_chg', num: 1, f: (r) => fmt.pct(r.units_chg, 1) },
+    { h: 'Expected GP a year', key: 'gain', num: 1, f: (r) => fmt.usdSigned(r.gain) }, { h: 'Wave', key: 'wave' }, { h: 'Status', f: () => pill('Not live yet', 'gold') }] });
+  return [el('div', { class: 'banner info' }, `${fmt.n(rows.length)} plan price changes are not in the stores yet (planning week ${PER.from ? d3.utcFormat('%d %b')(new Date(PER.from)) : ''}). Once they are live and the next sales extract is loaded, each one moves to “Price changes in the stores” with its actual units and gross profit against these expectations.`),
+    card('Plan price changes', 'Expected effect over 52 weeks; click a row for the article', t)];
+}
+function monForecast() {
   const ds = WEEKLY.weeks.map((d) => new Date(d)); const c = WEEKLY.chain;
   const units = el('div', { class: 'chart' }), gp = el('div', { class: 'chart' }), one = el('div', { class: 'chart' });
   later(() => {
@@ -1323,12 +1419,11 @@ V.monitoring = () => {
   const pick = el('select', { class: 'sel', 'aria-label': 'Article', onchange: (e) => drawOne(e.target.value) }, changed.map((s) => el('option', { value: s.code }, `${s.group} › ${s.sub} › ${s.sd} › ${s.name} (${fmt.pct(s.chg)})`)));
   function drawOne(code) { loadWeeklySku().then(() => { const w = WSKU.skus[code]; if (!w) return; lineChart(one, { dates: WSKU.weeks.slice(0, w.now.length).map((d) => new Date(d)), yfmt: (v) => fmt.n(v),
     series: [{ name: 'Today’s price', values: w.now, color: 'var(--plum-200)' }, { name: 'New price', values: w.new, color: 'var(--plum)', width: 2.4 }], band: { lo: w.low, hi: w.high, color: 'var(--plum-50)', name: 'Cautious – optimistic' } }); }); }
-  later(() => drawOne(changed[0].code));
+  if (changed.length) later(() => drawOne(changed[0].code));
   const legend = el('div', { class: 'legend' }, el('span', {}, el('i', { style: 'background:var(--plum-200)' }), 'Today’s prices'), el('span', {}, el('i', { style: 'background:var(--plum)' }), 'New prices'), el('span', {}, el('i', { style: 'background:var(--plum-50);border:1px solid var(--line)' }), 'Cautious – optimistic'));
-  return [head('Track the plan', 'Monitoring', 'Expected weekly units and gross profit at the new prices. A week outside the range is a reason to look.'),
-    card('Weekly units, all articles', 'Chain total; the forecast includes Christmas and the seasonal path', units, legend),
+  return [card('Weekly units, all articles', 'Expected at the new prices: chain total; the forecast includes Christmas and the seasonal path', units, legend),
     el('div', { class: 'grid-2' }, card('Weekly gross profit after IVA', 'All priced articles', gp), card('One article, week by week', 'Every changed article', pick, one))];
-};
+}
 
 V.rules = () => {
   const rc = M.rules.filter((r) => r.FLAG + r.FAIL > 0).sort((a, b) => b.FLAG - a.FLAG);

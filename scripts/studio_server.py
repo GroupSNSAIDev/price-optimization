@@ -79,7 +79,7 @@ def files():
 
 PLAN = {"running": False, "step": "", "started": None, "finished": None, "ok": None, "error": "", "log": ""}
 PLAN_STEPS = (("Optimising all prices (about 8 min)", ["allsku_optimise.py"]), ("Price list and rules", ["allsku_finalise.py"]),
-              ("Checks", ["allsku_checks.py"]), ("Studio data", ["build_studio_data.py", "--selection"]))
+              ("Checks", ["allsku_checks.py"]), ("Studio data", ["build_studio_data.py", "--selection"]), ("Monitoring", ["build_monitoring.py"]))
 
 
 def mtime(p):
