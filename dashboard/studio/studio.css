@@ -437,3 +437,5 @@ table.t td .pill { font-size: 11px; }
 .brand-sel:hover { border-color: rgba(255, 255, 255, .35); }
 .brand-sel option { color: var(--ink); background: #fff; }
 .mon-agg { display: grid; gap: 8px; min-width: 0; }
+.cp-cell { display: inline-flex; gap: 6px; align-items: center; justify-content: flex-end; white-space: nowrap; }
+.cp-cell.same { opacity: .45; }

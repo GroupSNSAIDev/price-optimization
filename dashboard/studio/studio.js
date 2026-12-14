@@ -81,7 +81,7 @@ function setPicker() {
 const PAGES = [
   ['Pricing', [['today', 'Today’s price', 'coin'], ['competitors', 'Competitor prices', 'tag'], ['elasticity', 'Price elasticity', 'curve'], ['forecast', 'Forecast & target', 'upload'],
     ['prices', 'Recommended price', 'tag'], ['simulator', 'Simulator', 'sliders'], ['final', 'Final price', 'layers']]],
-  ['KVI', [['kvi', 'KVI competitors', 'grid']]],
+  ['KVI & stores', [['kvi', 'KVI competitors', 'grid'], ['classes', 'Store class prices', 'layers']]],
   ['Control', [['monitoring', 'Monitoring', 'activity'], ['stockouts', 'Stock health', 'box']]],
 ];
 const TITLES = Object.fromEntries(PAGES.flatMap(([, ps]) => ps.map(([id, t]) => [id, t])));
@@ -1423,6 +1423,53 @@ function monForecast() {
   return [card('Weekly units, all articles', 'Expected at the new prices: chain total; the forecast includes Christmas and the seasonal path', units, legend),
     el('div', { class: 'grid-2' }, card('Weekly gross profit after IVA', 'All priced articles', gp), card('One article, week by week', 'Every changed article', pick, one))];
 }
+
+let CP;
+function loadCP() { return CP !== undefined ? Promise.resolve(CP) : getJSON('data/class_prices.json').then((j) => { CP = j; j.items = j.rows.map((r) => Object.fromEntries(j.columns.map((c, i) => [c, r[i]]))); j.items.forEach((r) => { r.Code = String(r.Code); }); return j; }).catch(() => { CP = null; return null; }); }
+const CPV = Object.assign({ only: 'diff', q: '' }, store.get('cpview', {}));
+V.classes = () => {
+  if (CP === undefined) { loadCP().then(() => render()); return [head('Imported articles', 'Store class prices', 'Loading…')]; }
+  const H = head('Imported articles', 'Store class prices', 'Three price sets for imported articles: class C and P stores keep the plan’s price (the base); class A and class B stores get their own price, set by the model from how each class’s customers react to price.');
+  if (!CP) return [H, el('div', { class: 'banner warn' }, 'No class prices yet: run python scripts/class_prices.py.')];
+  const S = CP.summary, items = CP.items.filter((r) => inSetCode(r.Code));
+  const sens = (c) => `${S.sens_all[c] > 0 ? 'less' : 'more'} sensitive than C (${S.sens_all[c] >= 0 ? '+' : ''}${fmt.n(S.sens_all[c], 2)} ± ${fmt.n(S.sens_all_se[c], 2)})`;
+  const sig = (c) => Math.abs(S.sens_all[c]) > 2 * S.sens_all_se[c];
+  const dA = items.filter((r) => Math.abs(r['Change_A_%'] - r['Base_Change_%']) > 0.05), dB = items.filter((r) => Math.abs(r['Change_B_%'] - r['Base_Change_%']) > 0.05);
+  const kp = el('div', { class: 'kpis' },
+    kpi('Imported articles priced', fmt.n(items.length), `on the shelf · stores A ${S.stores.A} · B ${S.stores.B} · C ${S.stores.C} · P ${S.stores.P}`),
+    kpi('Class A price differs from C', fmt.n(dA.length), `A customers ${sig('A') ? '' : 'about as '}${sens('A')}`, dA.length ? 'up' : ''),
+    kpi('Class B price differs from C', fmt.n(dB.length), `B customers ${sig('B') ? sens('B') : `react like C (${fmt.n(S.sens_all.B, 2)} ± ${fmt.n(S.sens_all_se.B, 2)})`}`),
+    kpi('Extra GP from class prices', fmt.usdSigned(d3.sum(items, (r) => r['GP_gain_AB_vs_base_$'] || 0)), 'a year, A and B prices against giving them the base price', 'up'));
+  const expl = card('What the model found', 'Price sensitivity by store class, measured on the same price moves (article × week effects take out the season and chain-wide changes); 1M store-weeks of imported articles.',
+    barList([['A', 'Class A stores'], ['B', 'Class B stores'], ['P', 'Class P (province) stores']].map(([c, label]) => ({ label, value: Math.abs(S.sens_all[c]) + 0.001, cls: S.sens_all[c] > 0 ? '' : 'gold',
+      text: `${S.sens_all[c] >= 0 ? '+' : ''}${fmt.n(S.sens_all[c], 2)} vs C (± ${fmt.n(S.sens_all_se[c], 2)})` }))),
+    el('p', { class: 'note' }, `+ = customers react less to price than in class C stores, so the best price can sit a little higher. A typical imported article has a sensitivity around −2, so +0.10 is about 5% less reaction: worth +0.5 to +1 point on the price, which rounding to Fresmart endings often absorbs. Switching between stores of different classes is not modelled. P stores keep the C price, as agreed.`));
+  const fmtP = (v) => v == null ? '–' : fmt.n(v, 2);
+  const cell = (r, c) => { const d = r[`Change_${c}_%`], same = c !== 'C' && Math.abs(d - r['Base_Change_%']) <= 0.05;
+    return el('div', { class: 'cp-cell' + (same ? ' same' : '') }, el('b', {}, fmtP(r[`Price_${c}_KZ`])), ' ', chgPill(+d.toFixed(1))); };
+  const filt = () => items.filter((r) => (CPV.only !== 'diff' || Math.abs(r['Change_A_%'] - r['Base_Change_%']) > 0.05 || Math.abs(r['Change_B_%'] - r['Base_Change_%']) > 0.05)
+    && (!CPV.q || r.Name.toLowerCase().includes(CPV.q) || r.Code.includes(CPV.q)));
+  const t = dataTable({ rows: filt(), pageSize: 50, sort: { k: 'GP_gain_AB_vs_base_$', dir: -1 }, onRow: (r) => BY_CODE.has(r.Code) && openSku(r.Code),
+    groups: [['Article', 2, 0], ['Class C and P (base)', 1, 1], ['Class A', 1, 3], ['Class B', 1, 4], ['', 2, 2]],
+    cols: [
+      { key: 'Name', h: 'Article', cls: 'kvi-name', f: (r) => el('div', {}, el('div', {}, r.Name, r.Is_KVI ? ' ' : null, r.Is_KVI ? pill('KVI', 'plum') : null), el('div', { class: 'muted', style: 'font-size:11.5px' }, `${r.SubGroup} · ${r.Code} · per ${r.Sales_UOM || 'pack'}`)) },
+      { key: 'Shelf_Price_KZ', h: 'Today', num: true, f: (r) => fmtP(r.Shelf_Price_KZ) },
+      { key: 'Price_C_KZ', h: 'New price', num: true, f: (r) => cell(r, 'C') },
+      { key: 'Price_A_KZ', h: 'New price', num: true, sortv: (r) => r['Change_A_%'] - r['Base_Change_%'], f: (r) => cell(r, 'A') },
+      { key: 'Price_B_KZ', h: 'New price', num: true, sortv: (r) => r['Change_B_%'] - r['Base_Change_%'], f: (r) => cell(r, 'B') },
+      { key: 'E_A', h: 'Sensitivity A / B / C', num: true, f: (r) => `${fmt.n(r.E_A, 2)} / ${fmt.n(r.E_B, 2)} / ${fmt.n(r.E_C, 2)}` },
+      { key: 'GP_gain_AB_vs_base_$', h: 'Extra GP/yr', num: true, f: (r) => el('span', { class: r['GP_gain_AB_vs_base_$'] > 0.5 ? 'up' : r['GP_gain_AB_vs_base_$'] < -0.5 ? 'down' : '' }, Math.abs(r['GP_gain_AB_vs_base_$']) < 0.5 ? '–' : fmt.usdSigned(r['GP_gain_AB_vs_base_$'])) }] });
+  t.classList.add('kvi-tbl');
+  const only = el('div', { class: 'seg' }, [['diff', `A or B differs from C (${fmt.n(items.filter((r) => Math.abs(r['Change_A_%'] - r['Base_Change_%']) > 0.05 || Math.abs(r['Change_B_%'] - r['Base_Change_%']) > 0.05).length)})`], ['all', `All imported (${fmt.n(items.length)})`]].map(([k, label]) =>
+    el('button', { 'aria-pressed': String(CPV.only === k), onclick: () => { CPV.only = k; store.set('cpview', CPV); render(); } }, label)));
+  const csv = el('button', { class: 'btn', onclick: () => csvDownload('fresmart_store_class_prices.csv', [['Code', 'Code'], ['Article', 'Name'], ['MainGroup', 'MainGroup'], ['SubGroup', 'SubGroup'], ['Sales UOM', 'Sales_UOM'], ['KVI', 'Is_KVI'], ['Shelf price today Kz', 'Shelf_Price_KZ'],
+    ['Class C and P price Kz', 'Price_C_KZ'], ['Class C and P change %', 'Change_C_%'], ['Class A price Kz', 'Price_A_KZ'], ['Class A change %', 'Change_A_%'], ['Class B price Kz', 'Price_B_KZ'], ['Class B change %', 'Change_B_%'],
+    ['Sensitivity A', 'E_A'], ['Sensitivity B', 'E_B'], ['Sensitivity C', 'E_C'], ['Sensitivity P', 'E_P'], ['Units share A %', 'Share_A_%'], ['Units share B %', 'Share_B_%'], ['Units share C %', 'Share_C_%'], ['Units share P %', 'Share_P_%'],
+    ['GP gain A $/yr', 'GP_gain_A_$'], ['GP gain B $/yr', 'GP_gain_B_$'], ['GP gain C $/yr', 'GP_gain_C_$'], ['GP gain P $/yr', 'GP_gain_P_$'], ['Extra GP from class prices $/yr', 'GP_gain_AB_vs_base_$'], ['Why A', 'Why_A'], ['Why B', 'Why_B']], filt()) }, '↓ CSV');
+  return [H, kp, expl, el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Prices by store class'),
+      el('p', { class: 'sub' }, 'Shelf prices with IVA per sales pack, rounded to Fresmart endings. Grey = same as the base. A and B move from the base only by how their customers react to price; the plan’s rules (price order, sub group and basket limits, Sakidila floor, KVI competitor cap) stay in the base. Click a row for the article.')), csv),
+    el('div', { class: 'toolbar' }, only, el('input', { class: 'inp grow', type: 'search', placeholder: 'Search article or code', value: CPV.q, oninput: (e) => { CPV.q = e.target.value.trim().toLowerCase(); t.update(filt()); } })), t)];
+};
 
 V.rules = () => {
   const rc = M.rules.filter((r) => r.FLAG + r.FAIL > 0).sort((a, b) => b.FLAG - a.FLAG);
