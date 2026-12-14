@@ -60,12 +60,12 @@ const svgIcon = (name) => { const s = document.createElementNS('http://www.w3.or
 // ---------------------------------------------------------------- state
 let M, SKUS, BY_CODE, WEEKLY, FLAGS, WSKU = null, ALL_SKUS = null;
 /* article set picked in the sidebar: the whole studio shows only these articles (BY_CODE keeps all, for look-ups) */
-const SETS = [['all', 'All articles'], ['kvi', 'KVIs'], ['power', 'Power SKUs (Fast movers)'], ['soph', 'SOPH Import (per KG)'], ['import', 'Import'], ['local', 'Local']];
+const SETS = [['all', 'All articles'], ['kvi', 'KVIs'], ['power', 'Power SKUs (Fast movers)'], ['soph', 'SOPH Import (per KG)'], ['import', 'Import (other)'], ['local', 'Local']];
 let SETK = (() => { try { const v = JSON.parse(localStorage.getItem('fps-set')); return SETS.some(([k]) => k === v) ? v : 'all'; } catch (e) { return 'all'; } })();
 const isImp = (s) => s.pt === 'Import' || (!!s.imp && s.imp !== 'Local');   // article master purchase type (or the selection's import check)
 const isSoph = (s) => isImp(s) && s.suom === 'KG';                            // SOPH = imported and sold by weight (sales unit KG)
 const inSet = (s, k = SETK) => k === 'all' || (k === 'kvi' && s.role === 'KVI') || (k === 'power' && s.role === 'Fast mover') || (k === 'soph' && isSoph(s))
-  || (k === 'import' && isImp(s) && !isSoph(s)) || (k === 'local' && !isImp(s));
+  || (k === 'import' && isImp(s) && !isSoph(s) && s.role !== 'KVI' && s.role !== 'Fast mover') || (k === 'local' && !isImp(s));   // Import: the other imports (no KVI, Power SKU, SOPH)
 const inSetCode = (code) => { if (SETK === 'all') return true; const s = BY_CODE.get(code); return !!s && inSet(s); };
 function setPicker() {
   SKUS = ALL_SKUS.filter((s) => inSet(s));
@@ -1128,7 +1128,6 @@ V.prices = () => {
     periodCard(all, days),
     (plView.apply(), plSec.append(hier, dirChips,
       el('div', { class: 'toolbar' }, el('input', { class: 'inp grow', type: 'search', placeholder: 'Search name or code', value: PL.q, oninput: (e) => { PL.q = e.target.value.trim().toLowerCase(); refresh(); } }),
-        M.selection ? sel('role', 'All roles', ['KVI', 'Fast mover', 'Medium mover']) : null,
         clsOn && CP ? el('select', { class: 'sel cls-sel', 'aria-label': 'Store class', title: 'Store class price set (imported articles)', onchange: (e) => { PL.cls = e.target.value; render(); } },
           [['', 'All stores (base price)'], ['A', `Class A stores (${CP.summary.stores.A})`], ['B', `Class B stores (${CP.summary.stores.B})`], ['C', `Class C stores (${CP.summary.stores.C}, base)`], ['P', `Class P stores (${CP.summary.stores.P}, base)`]]
             .map(([v, label]) => el('option', { value: v, selected: PL.cls === v || null }, label))) : null,
