@@ -1086,15 +1086,20 @@ V.prices = () => {
     const k0 = PL.cls && PL.plan !== 'custom' ? cpBy.get(r.code) : null, k = k0 && k0.Class_Pricing ? k0 : null;   // one store class: its own price set (other imports)
     if (k) { const c = PL.cls, f = PW ? perShare(r.code) : 1, sh = (k[`Share_${c}_%`] || 0) / 100, d = k[`Change_${c}_%`] || 0;
       Object.assign(o, { chg: +d.toFixed(2), new_price: k[`Price_${c}_KZ`], pg: (k[`GP_gain_${c}_$`] || 0) * f, pgc: (k[`GP_gain_${c}_$`] || 0) * f * 0.9, pun: o.pun * sh, pu1: o.pun * sh * (1 + (k[`Units_${c}_chg_%`] || 0) / 100),
-        m_new: o.p_net ? (o.p_net * (1 + d / 100) - o.cost) / (o.p_net * (1 + d / 100)) * 100 : o.m_new, cls_note: k[`Why_${c}`] }); }
+        m_new: o.p_net ? (o.p_net * (1 + d / 100) - o.cost) / (o.p_net * (1 + d / 100)) * 100 : o.m_new, cls_note: k[`Why_${c}`],
+        cls_lo: k[`Range_${c}_Low_KZ`], cls_hi: k[`Range_${c}_High_KZ`], cls_base: k.Price_C_KZ }); }
     return o; });
   const days = PW ? Math.round((utc(PER.to) - utc(PER.from)) / dayMs) + 1 : 364;
   const count = el('span', { class: 'count' });
-  const filt = () => all.filter((s) => (!PL.q || s.name.toLowerCase().includes(PL.q) || s.code.includes(PL.q)) && inSel(s, PL) && (!PL.wave || s.wave === PL.wave)
+  const filt = () => all.filter((s) => (!PL.cls || s.cls_base != null) && (!PL.q || s.name.toLowerCase().includes(PL.q) || s.code.includes(PL.q)) && inSel(s, PL) && (!PL.wave || s.wave === PL.wave)
     && (!PL.conf || s.conf === PL.conf) && (!PL.role || s.role === PL.role) && (PL.dir === 'all' || (PL.dir === 'changed' && s.chg !== 0) || (PL.dir === 'held' && s.chg === 0 && s.shelf) || (PL.dir === 'flags' && s.flags > 0 && s.chg !== 0) || (PL.dir === 'off' && !s.shelf)));
   const cols = [
     { h: 'Article', key: 'name', f: artCell },
-    { h: 'Today', key: 'price', num: 1, f: (r) => fmt.kz(r.price) }, { h: 'Recommended', key: 'new_price', num: 1, f: (r) => r.chg ? el('b', {}, fmt.kz(r.new_price)) : fmt.kz(r.price) },
+    { h: 'Today', key: 'price', num: 1, f: (r) => fmt.kz(r.price) }, { h: 'Recommended', key: 'new_price', num: 1, f: (r) => {
+      const main = r.chg ? el('b', {}, fmt.kz(r.new_price)) : fmt.kz(r.price);
+      if (r.cls_lo == null || !(PL.cls === 'A' || PL.cls === 'B')) return main;
+      return el('div', { class: 'cp-cell2', title: r.cls_note || '' }, main, el('div', { class: 'cp-range' }, `best range ${fmt.n(r.cls_lo, 2)} – ${fmt.n(r.cls_hi, 2)}`),
+        el('div', { class: 'cp-range' }, `base (C, P) ${fmt.n(r.cls_base, 2)}`)); } },
     { h: 'Change', key: 'chg', num: 1, f: (r) => chgPill(r.chg) }, { h: 'Units in the week', key: 'pu1', num: 1, f: (r) => r.chg && r.pun ? fmt.pct((r.pu1 / r.pun - 1) * 100) : '–' },
     { h: 'Margin now → new', key: 'm_now', num: 1, f: (r) => r.m_now == null ? '–' : r.chg ? `${r.m_now.toFixed(1)}% → ${r.m_new.toFixed(1)}%` : `${r.m_now.toFixed(1)}%` },
     { h: 'Gain in the week', key: 'pg', num: 1, f: (r) => Math.abs(r.pg) >= 0.5 ? fmt.usdSigned(r.pg) : '–' },
