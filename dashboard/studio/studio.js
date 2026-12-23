@@ -146,7 +146,7 @@ function colChart(box, data, { h = 260, fmtv = fmt.usd, names = ['Likely', 'Caut
 }
 
 // ---------------------------------------------------------------- tables
-function dataTable({ cols, rows, sort, onRow, hi, pageSize = 0, rowKey, groups }) {
+function dataTable({ cols, rows, sort, onRow, hi, pageSize = 0, rowKey, groups, unit = 'articles' }) {
   const state = { sort: sort || null, page: 0 };
   const wrap = el('div', { style: 'display:grid;gap:10px' });
   const box = el('div', { class: 'tablebox' }); const table = el('table', { class: 't' + (groups ? ' grouped' : '') }); box.append(table);
@@ -164,7 +164,7 @@ function dataTable({ cols, rows, sort, onRow, hi, pageSize = 0, rowKey, groups }
     const tbody = el('tbody', {}, view.map((r) => el('tr', { class: (onRow ? 'click ' : '') + (hi && hi(r) ? 'hi' : ''), onclick: onRow ? () => onRow(r) : null, 'data-key': rowKey ? rowKey(r) : null },
       cols.map((c) => { const v = c.f ? c.f(r) : r[c.key]; return el('td', { class: (c.num ? 'num ' : '') + (c.cls || '') }, v instanceof Node ? v : v == null ? '–' : String(v)); }))));
     table.replaceChildren(thead, tbody); if (groups) xrTint(table);
-    if (pageSize) pager.replaceChildren(el('span', {}, `${fmt.n(n)} articles · page ${state.page + 1} of ${pages}`),
+    if (pageSize) pager.replaceChildren(el('span', {}, `${fmt.n(n)} ${unit} · page ${state.page + 1} of ${pages}`),
       el('div', { class: 'toolbar' }, el('button', { class: 'btn', disabled: state.page === 0 || null, onclick: () => { state.page--; draw(); box.scrollTop = 0; } }, '← Previous'),
         el('button', { class: 'btn', disabled: state.page >= pages - 1 || null, onclick: () => { state.page++; draw(); box.scrollTop = 0; } }, 'Next →')));
   }
@@ -196,6 +196,45 @@ const sliderScale = () => el('div', { class: 'slider-scale' }, el('span', {}, '�
 function simScaled(s, d, f) {
   const p = simulate(s, d); if (!p || f == null || f === 1) return p;
   return Object.assign({}, p, { units: p.units * f, gp0: p.gp0 * f, gp: p.gp * f, gain: p.gain * f, gainS: p.gainS * f, gainO: p.gainO * f });
+}
+
+// ---------------------------------------------------------------- linked articles across families (scripts/allsku_cross_family.py)
+/* CROSS.links[code] = { out: [[target, cross, se, q, stores]] (this article's price moves the target's units),
+   in: [[driver, ...]] (the driver's price moves this article). cross < 0 complements (bread -> butter), > 0 substitutes. */
+let CROSS;
+function loadCross() { return CROSS !== undefined ? Promise.resolve(CROSS) : getJSON('data/cross_links.json').then((j) => { CROSS = j; return j; }).catch(() => { CROSS = null; return null; }); }
+const crossOf = (code) => (CROSS && CROSS.links[code]) || { out: [], in: [] };
+const linkType = (c) => c < 0 ? pill('Complement', 'bad') : pill('Substitute', 'ok');
+/* knock-on of a price change d (fraction) on this article's linked articles: units and gross profit there, over the period share f(code) */
+function knockOn(s, d, f = () => 1) {
+  const rows = crossOf(s.code).out.map(([code, c, se, q, st]) => { const b = BY_CODE.get(code); if (!b || !(b.units > 0 && b.p_net > 0 && b.cost > 0)) return null;
+    const u = b.units * f(code), m = (b.p_net - b.cost) / FX, du = (k) => u * (Math.pow(1 + d, k) - 1);
+    return { b, c, se, q, st, du: du(c), gp: du(c) * m, lo: Math.min(du(c - se), du(c + se)) * m, hi: Math.max(du(c - se), du(c + se)) * m }; }).filter(Boolean);
+  return { rows, gp: d3.sum(rows, (r) => r.gp), lo: d3.sum(rows, (r) => r.lo), hi: d3.sum(rows, (r) => r.hi) };
+}
+function linkedCard(s, { compact = false } = {}) {
+  const box = el('div', { style: compact ? '' : 'display:contents' });
+  loadCross().then((j) => {
+    if (!j) return;
+    const L = crossOf(s.code);
+    const nm = (code) => (j.names && j.names[code]) || [code, '', ''];
+    const row = (code, c, se, q, st, dir) => { const b = BY_CODE.get(code); return { code, b, name: b ? b.name : nm(code)[0], grp: b ? '' : `${nm(code)[1]} › ${nm(code)[2]} · ${code} · not in this studio's article list`, c, se, q, st, dir }; };
+    const out = L.out.map((x) => row(...x, 'out')), inn = L.in.map((x) => row(...x, 'in'));
+    const eff = (c) => `${fmt.pct(c * 10, 1)} units`;
+    const tbl = (rows, head) => dataTable({ rows, sort: { k: 'abs', dir: -1 }, unit: 'links', onRow: (r) => r.b && openSku(r.code), cols: [
+      { h: head, key: 'name', f: (r) => r.b ? artCell(r.b) : el('div', { class: 'art' }, el('div', { class: 'name' }, r.name), el('div', { class: 'path' }, r.grp)) }, { h: 'Link', key: 'c', f: (r) => linkType(r.c) },
+      { h: '+10% price →', key: 'abs', num: 1, sortv: (r) => Math.abs(r.c), f: (r) => el('b', { class: r.c < 0 ? 'down' : 'up' }, eff(r.c)) },
+      { h: 'Cross elasticity', key: 'c2', num: 1, sortv: (r) => r.c, f: (r) => `${r.c.toFixed(3)} ± ${r.se.toFixed(3)}` },
+      { h: 'False-link risk', key: 'q', num: 1, f: (r) => r.q < 0.001 ? '<0.1%' : fmt.pct(r.q * 100, 1, false) }] });
+    const note = `Measured between different families (e.g. bread and butter) from weekly store sales, ${fmt.n(j.summary['Directed pairs screened (A price -> B units)'])} pairs of the top ${fmt.n(j.summary['Candidate articles (top revenue, ACTIVE)'])} articles tested. Store and week effects are taken out, so only differences between stores in the same week count. A link is kept only if it passes a 5% false-discovery check, a placebo check (a future price must not explain today's sales), has the same sign in both halves of the period, is smaller than the article's own price effect, and (substitutes) is in the same main group. Complement = both move together (this dearer → the other sells less); substitute = the other picks up the sales. From weekly sales, not till receipts.`;
+    const kids = [];
+    if (!out.length && !inn.length) kids.push(el('p', { class: 'note' }, `No proven link with an article from another family. Only the top ${fmt.n(j.summary['Candidate articles (top revenue, ACTIVE)'])} articles by revenue are tested.`));
+    if (out.length) kids.push(el('div', { class: 'section-t', style: 'margin-top:4px' }, `When ${s.name} changes price (${out.length})`), tbl(out, 'Article affected'));
+    if (inn.length) kids.push(el('div', { class: 'section-t', style: 'margin-top:10px' }, `Prices that move ${s.name} (${inn.length})`), tbl(inn, 'Article whose price moves'));
+    kids.push(el('p', { class: 'note' }, note));
+    box.append(compact ? el('div', {}, el('div', { class: 'section-t' }, 'Linked articles, other families'), ...kids) : card('Linked articles, other families', 'Cross-price elasticity with articles from different families: how a price change here moves their sales, and the other way round', ...kids));
+  });
+  return box;
 }
 
 // ---------------------------------------------------------------- drawer
@@ -261,6 +300,7 @@ function openSku(code) {
   body.append(el('div', { class: 'reason' }, s.reason || 'No change recommended.'));
   body.append(whyPrice(s));
   if (s.fam) body.append(likeArticles(s));
+  body.append(linkedCard(s, { compact: true }));
   body.append(el('dl', { class: 'kv' },
     el('dt', {}, 'Gross-profit gain, 52 weeks'), el('dd', { class: s.gain > 0 ? 'up' : '' }, fmt.usdSigned(s.gain)),
     el('dt', {}, 'Cautious case'), el('dd', {}, fmt.usdSigned(s.gain_c)),
@@ -377,10 +417,40 @@ const store = { get(k, d) { try { const v = localStorage.getItem('fps-' + k); re
 /* selection shared by Today's price and Price elasticity, so the article carries over */
 const SEL = store.get('sel', { group: '', sub: '', sd: '', code: '' });
 const inSel = (s, st = SEL) => (!st.group || s.group === st.group) && (!st.sub || s.sub === st.sub) && (!st.sd || s.sd === st.sd);
+/* searchable dropdown: click to see the whole list, or type to narrow it (any part of the name or code); Enter or click picks */
+function combo({ opts, value, all, onPick, label }) {
+  const items = [['', all], ...opts.map((o) => (Array.isArray(o) ? [String(o[0]), String(o[1])] : [String(o), String(o)]))];
+  const cur = () => (items.find(([v]) => v === String(value ?? '')) || items[0])[1];
+  const inp = el('input', { class: 'sel combo-in', type: 'text', value: cur(), autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'false', 'aria-label': label || all });
+  const list = el('div', { class: 'combo-list', role: 'listbox', hidden: true });
+  const wrap = el('div', { class: 'combo' }, inp, list);
+  let shown = [], act = 0, open = false;
+  const MAX = 400;
+  function draw(q) {
+    const words = (q || '').toLowerCase().split(/\s+/).filter(Boolean);
+    shown = words.length ? items.filter(([v, txt]) => { const h = (txt + ' ' + v).toLowerCase(); return words.every((w) => h.includes(w)); }) : items;
+    act = Math.max(0, Math.min(act, shown.length - 1));
+    list.replaceChildren(...(shown.length ? shown.slice(0, MAX).map(([v, txt], i) => el('div', { class: 'combo-opt' + (i === act ? ' act' : '') + (v === String(value ?? '') ? ' cur' : ''), role: 'option',
+      onmousedown: (e) => { e.preventDefault(); pick(v); } }, txt)) : [el('div', { class: 'combo-none' }, 'No match')]),
+      ...(shown.length > MAX ? [el('div', { class: 'combo-none' }, `${fmt.n(shown.length - MAX)} more: type to narrow`)] : []));
+  }
+  function show() { if (open) return; open = true; list.hidden = false; inp.setAttribute('aria-expanded', 'true'); act = Math.max(0, items.findIndex(([v]) => v === String(value ?? ''))); draw(''); inp.select();
+    const a = list.querySelector('.act'); if (a) a.scrollIntoView({ block: 'nearest' }); }
+  function hide() { open = false; list.hidden = true; inp.setAttribute('aria-expanded', 'false'); inp.value = cur(); }
+  function pick(v) { hide(); if (v !== String(value ?? '')) { value = v; inp.value = cur(); onPick(v); } }
+  inp.addEventListener('focus', show); inp.addEventListener('click', show); inp.addEventListener('blur', hide);
+  inp.addEventListener('input', () => { if (!open) show(); act = 0; draw(inp.value); });
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (!open) show(); act = Math.max(0, Math.min(Math.min(shown.length, MAX) - 1, act + (e.key === 'ArrowDown' ? 1 : -1)));
+      list.querySelectorAll('.combo-opt').forEach((o, i) => o.classList.toggle('act', i === act)); const a = list.querySelector('.act'); if (a) a.scrollIntoView({ block: 'nearest' }); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (open && shown[act]) pick(shown[act][0]); }
+    else if (e.key === 'Escape') { hide(); inp.blur(); }
+  });
+  return wrap;
+}
 function hierFilter(st, onChange, { article = false, pool = SKUS } = {}) {
-  const sel = (label, key, opts, all) => el('label', {}, label, el('select', { class: 'sel', onchange: (e) => { st[key] = e.target.value;
-      const order = ['group', 'sub', 'sd', 'code']; order.slice(order.indexOf(key) + 1).forEach((k) => { st[k] = ''; }); store.set('sel', SEL); onChange(); } },
-    el('option', { value: '' }, all), opts.map((o) => { const [v, t] = Array.isArray(o) ? o : [o, o]; return el('option', { value: v, selected: v === st[key] || null }, t); })));
+  const sel = (label, key, opts, all) => el('label', {}, label, combo({ opts, value: st[key], all, label, onPick: (v) => { st[key] = v;
+      const order = ['group', 'sub', 'sd', 'code']; order.slice(order.indexOf(key) + 1).forEach((k) => { st[k] = ''; }); store.set('sel', SEL); onChange(); } }));
   const g = pool, gs = uniq(g.map((s) => s.group));
   const subs = uniq(g.filter((s) => !st.group || s.group === st.group).map((s) => s.sub));
   const sds = uniq(g.filter((s) => (!st.group || s.group === st.group) && (!st.sub || s.sub === st.sub)).map((s) => s.sd));
@@ -398,6 +468,29 @@ function loadHist(group) {
   return HIST[f] ? Promise.resolve(HIST[f]) : getJSON('data/history/' + f).then((j) => { HIST[f] = j; return j; });
 }
 
+/* store-wise selling prices (scripts/build_store_prices.py): STO.stores = [code, name, class, channel]; per MainGroup file:
+   code -> [[store index, price with IVA, since, units 52 wk, sales 52 wk US$]] */
+let STO = null; const STO_G = {};
+function loadStores() { return STO ? Promise.resolve(STO) : getJSON('data/stores.json').then((j) => { STO = j; return j; }).catch(() => { STO = { stores: [], files: {} }; return STO; }); }
+function loadStoreGroups(groups) {
+  return loadStores().then((j) => Promise.all(uniq(groups).map((g) => { const f = j.files[g]; if (!f) return null;
+    return STO_G[f] ? STO_G[f] : getJSON('data/stores/' + f).then((d) => { STO_G[f] = d; return d; }).catch(() => { STO_G[f] = {}; return {}; }); })).then(() => j));
+}
+const storeRows = (s) => { const f = STO && STO.files[s.group]; return (f && STO_G[f] && STO_G[f][s.code]) || []; };
+const storeRow = (s, code) => { const i = STO ? STO.stores.findIndex((x) => x[0] === code) : -1; return i < 0 ? null : storeRows(s).find((r) => r[0] === i) || null; };
+const storeLabel = (x) => `${x[0]} – ${x[1]}${x[2] ? ' · class ' + x[2] : ''}`;
+function storePick(onChange) {
+  const box = el('label', {}, 'Store');
+  loadStores().then((j) => {
+    if (SEL.store && !j.stores.some((x) => x[0] === SEL.store)) SEL.store = '';
+    box.append(combo({ opts: j.stores.slice().sort((a, b) => a[1].localeCompare(b[1])).map((x) => [x[0], storeLabel(x)]), value: SEL.store, all: `All stores (chain price) · ${fmt.n(j.stores.length)}`, label: 'Store',
+      onPick: (v) => { SEL.store = v; store.set('sel', SEL); onChange(); } }));
+  });
+  return box;
+}
+const gapPill = (store, chain) => { if (store == null || !chain) return '–'; const g = (store / chain - 1) * 100;
+  return Math.abs(g) < 0.05 ? el('span', { class: 'pill' }, 'same') : el('span', { class: 'pill ' + (g > 0 ? 'warn' : 'ok') }, (g > 0 ? '+' : '') + fmt.n(g, 1) + '%'); };
+
 const articleHead = (s, ...tags) => el('div', { class: 'art-head' }, pathEl(s, s.code), el('h2', {}, s.name), el('div', { class: 'chips' }, tags.filter(Boolean)));
 
 // ---------------------------------------------------------------- 2. Today's price
@@ -405,9 +498,12 @@ V.today = () => {
   const box = el('div', { style: 'display:grid;gap:18px' });
   const filter = el('section', { class: 'card' });
   function draw() {
-    filter.replaceChildren(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Choose articles'), el('p', { class: 'sub' }, 'Main group, then sub group, then short description, then the article'))),
-      hierFilter(SEL, draw, { article: true }));
-    box.replaceChildren(SEL.code && BY_CODE.get(SEL.code) ? todayArticle(BY_CODE.get(SEL.code)) : todaySelection());
+    const hf = hierFilter(SEL, draw, { article: true }); hf.append(storePick(draw));
+    filter.replaceChildren(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Choose articles'), el('p', { class: 'sub' }, 'Main group, then sub group, then short description, then the article; pick a store to see its own selling price'))),
+      hf);
+    /* an article left over from another set or selection is cleared, so the page never shows an article outside the list */
+    if (SEL.code && !SKUS.some((x) => x.code === SEL.code && inSel(x))) { SEL.code = ''; store.set('sel', SEL); }
+    box.replaceChildren(SEL.code ? todayArticle(BY_CODE.get(SEL.code)) : todaySelection());
   }
   draw();
   return [head('Step 1', 'Today’s price', 'Where each article stands today: shelf price, cost, margin after IVA, sales and its price history.'), filter, box];
@@ -563,8 +659,31 @@ function todaySelection() {
       bar, tbl);
     view.apply();
     crBox.append(sec); });
+  const where = [SEL.group, SEL.sub, SEL.sd].filter(Boolean).join(' › ') || 'all groups';
+  const setName = (SETS.find(([k]) => k === SETK) || [, 'All articles'])[1];
+  const st = SEL.store, stRow = (r) => storeRow(r, st);
+  const stCols = st ? [
+    { h: `Price in ${st}`, key: 'st_price', num: 1, sortv: (r) => (stRow(r) || [])[1], f: (r) => { const x = stRow(r); return x && x[1] != null ? el('b', {}, fmt.kz(x[1])) : '–'; } },
+    { h: 'vs chain', key: 'st_gap', num: 1, sortv: (r) => { const x = stRow(r); return x && x[1] && r.price ? x[1] / r.price - 1 : null; }, f: (r) => gapPill((stRow(r) || [])[1], r.price) },
+    { h: 'Store units, 52 wk', key: 'st_units', num: 1, sortv: (r) => (stRow(r) || [])[3], f: (r) => { const x = stRow(r); return x && x[3] != null ? fmt.n(x[3]) : '–'; } },
+    { h: 'Store sales, 52 wk', key: 'st_sales', num: 1, sortv: (r) => (stRow(r) || [])[4], f: (r) => { const x = stRow(r); return x && x[4] != null ? fmt.usd(x[4]) : '–'; } }] : [];
+  const listBody = el('div', {}, st ? el('div', { class: 'loading' }, 'Loading the store prices…') : null);
+  const makeTable = () => dataTable({ rows, pageSize: 50, sort: { k: 'rev', dir: -1 }, onRow: (r) => { SEL.code = r.code; store.set('sel', SEL); render(); window.scrollTo({ top: 0 }); }, cols: [
+      { h: 'Article', key: 'name', f: artCell },
+      { h: st ? 'Chain price' : 'Shelf price', key: 'price', num: 1, f: (r) => fmt.kz(r.price) }, ...stCols,
+      { h: 'Margin after IVA', key: 'm_now', num: 1, f: (r) => r.m_now == null ? '–' : el('span', { class: r.m_now < 0 ? 'down' : '' }, fmt.pct(r.m_now, 1, false)) },
+      { h: 'Revenue, 52 wk', key: 'rev', num: 1, f: (r) => fmt.usd(r.rev) },
+      { h: 'Units, 52 wk', key: 'units', num: 1, f: (r) => fmt.n(r.units) },
+      { h: 'Stores', key: 'stores', num: 1, f: (r) => fmt.n(r.stores) },
+      { h: 'Stock-out', key: 'stockout', num: 1, f: (r) => r.stockout == null ? '–' : fmt.pct(r.stockout, 1, false) },
+      { h: 'Shelf', key: 'shelf', f: (r) => r.shelf ? pill('On shelf', 'ok') : pill('Not on shelf', 'bad') }] });
+  if (rows.length) { if (st) loadStoreGroups(rows.map((r) => r.group)).then(() => { const x = STO.stores.find((y) => y[0] === st) || [st, st];
+    listBody.replaceChildren(el('p', { class: 'note', style: 'margin:0 0 10px' }, `Store ${storeLabel(x)}: its own selling price with IVA, the gap to the chain price (the most common store price; amber = dearer, green = cheaper) and its own units and sales. Prices to ${STO.price_to}, sales to ${STO.sales_to}.`), makeTable()); }); else listBody.append(makeTable()); }
+  const list = rows.length ? card('All articles', `${fmt.n(rows.length)} articles in ${setName} · ${where} · revenue ${fmt.usd(rev)}, gross profit ${fmt.usd(gp)}${below ? ` · ${fmt.n(below)} below cost` : ''}. Click an article for its detail.`,
+    listBody)
+    : el('section', { class: 'card' }, el('p', { class: 'empty' }, `No articles in ${setName} for ${where}. Pick another group, or change the set at the top left.`));
   return el('div', { style: 'display:grid;gap:18px' },
-    crBox);
+    list, rows.length ? crBox : null);
 }
 
 // ---------------------------------------------------------------- 3. Competitor prices
@@ -741,13 +860,35 @@ V.competitors = () => {
 function todayArticle(s) {
   const wrap = el('div', { style: 'display:grid;gap:18px' });
   const priceBox = el('div', { class: 'chart' }), unitBox = el('div', { class: 'chart' });
+  /* the store picked in the dropdown: its own selling price in the first box; every store's price in "Price by store" */
+  const shelfKpi = el('div', { style: 'display:contents' }, kpi('Shelf price today', fmt.kz(s.price), `${fmt.n(s.stores)} stores priced`));
+  const byStore = el('div', { style: 'display:contents' });
+  loadStoreGroups([s.group]).then((j) => {
+    const rs = storeRows(s).map((r) => { const x = j.stores[r[0]] || []; return { st: x[0], name: x[1], cls: x[2], ch: x[3], price: r[1], since: r[2], units: r[3], sales: r[4] }; });
+    const me = SEL.store && rs.find((r) => r.st === SEL.store);
+    if (SEL.store) shelfKpi.replaceChildren(me && me.price != null
+      ? kpi(`Price in ${SEL.store}`, fmt.kz(me.price), el('span', {}, `${me.name} · chain ${fmt.kz(s.price)} `, gapPill(me.price, s.price)))
+      : kpi(`Price in ${SEL.store}`, '–', 'no price record for this store'));
+    if (!rs.length) { byStore.append(card('Price by store', 'Fresmart selling price in each store', el('p', { class: 'empty' }, 'No store price records for this article.'))); return; }
+    const pr = rs.filter((r) => r.price != null), off = pr.filter((r) => s.price && Math.abs(r.price / s.price - 1) >= 0.0005);
+    byStore.append(card('Price by store', `Fresmart selling price with IVA in each store, per sales pack: ${fmt.n(pr.length)} stores priced, ${fmt.n(off.length)} off the chain price (${fmt.kz(s.price)}, the most common store price). Prices to ${j.price_to}, units and sales over the 52 weeks to ${j.sales_to}.`,
+      dataTable({ rows: rs, pageSize: 25, unit: 'stores', sort: { k: 'gap', dir: -1 }, hi: (r) => r.st === SEL.store, onRow: (r) => { SEL.store = r.st; store.set('sel', SEL); render(); }, cols: [
+        { h: 'Store', key: 'st', f: (r) => el('b', {}, r.st) }, { h: 'Name', key: 'name' }, { h: 'Class', key: 'cls', f: (r) => r.cls || '–' },
+        { h: 'Selling price', key: 'price', num: 1, f: (r) => r.price == null ? '–' : fmt.kz(r.price) },
+        { h: 'vs chain', key: 'gap', num: 1, sortv: (r) => r.price && s.price ? Math.abs(r.price / s.price - 1) : null, f: (r) => gapPill(r.price, s.price) },
+        { h: 'Price since', key: 'since', f: (r) => r.since ? benchDay(new Date(r.since)) : '–' },
+        { h: 'Units, 52 wk', key: 'units', num: 1, f: (r) => r.units == null ? '–' : fmt.n(r.units) },
+        { h: 'Sales, 52 wk', key: 'sales', num: 1, f: (r) => r.sales == null ? '–' : fmt.usd(r.sales) }] })));
+  });
   const sib = SKUS.filter((x) => x.sd === s.sd && x.sub === s.sub && x.code !== s.code).sort((a, b) => b.rev - a.rev).slice(0, 15);
   wrap.append(el('section', { class: 'card' }, el('div', { class: 'card-head' }, articleHead(s, s.shelf ? pill('On shelf', 'ok') : pill('Not on shelf', 'bad'), s.kvi ? pill('Everyday KVI', 'plum') : null, pill(s.segment)),
       el('div', { class: 'toolbar' }, el('button', { class: 'btn', onclick: () => { SEL.code = ''; store.set('sel', SEL); render(); } }, '← All articles'), el('button', { class: 'btn', onclick: () => go('elasticity') }, 'Price elasticity →'), el('button', { class: 'btn primary', onclick: () => openSku(s.code) }, 'Recommendation')))),
-    el('div', { class: 'kpis' }, kpi('Shelf price today', fmt.kz(s.price), `${fmt.n(s.stores)} stores priced`), kpi('Margin after IVA', fmt.pct(s.m_now, 1, false), 'sales minus IVA minus cost', s.m_now < 0 ? 'down' : ''),
+    el('div', { class: 'kpis' }, shelfKpi, kpi('Margin after IVA', fmt.pct(s.m_now, 1, false), 'sales minus IVA minus cost', s.m_now < 0 ? 'down' : ''),
       kpi('Revenue, 52 weeks', fmt.usd(s.rev), `gross profit ${fmt.usd(s.gp_now)}`), kpi('Units, next 52 weeks', fmt.n(s.units), 'forecast at today’s price'),
       kpi('Price moved, 26 weeks', s.repriced == null ? '–' : fmt.pct(s.repriced), 'regular price, last 4 weeks vs 14-26 weeks ago'), kpi('Stock-out weeks', s.stockout == null ? '–' : fmt.pct(s.stockout, 1, false), 'of store-weeks, last 13')),
     crCard(s),
+    byStore,
+    linkedCard(s),
     card('Price history', 'Regular shelf price, the average price customers paid, and the cost (with IVA), per sales pack; Jan 2024 to today', priceBox,
       el('div', { class: 'legend' }, el('span', {}, el('i', { style: 'background:var(--plum)' }), 'Regular shelf price'), el('span', {}, el('i', { style: 'background:var(--navy)' }), 'Price paid (after markdowns)'), el('span', {}, el('i', { style: 'background:var(--gold-400)' }), 'Cost with IVA'))),
     card('Units sold per week', 'Chain total, all stores', unitBox),
@@ -1106,7 +1247,11 @@ V.prices = () => {
   ];
   const table = dataTable({ cols, rows: filt(), sort: { k: 'pg', dir: -1 }, onRow: (r) => openSku(r.code), pageSize: 100,
     groups: [['Article', 1, 0], ['Today', 1, 2], ['Recommended', 2, 1], ['Effect in the planning week', 3, 3]] });
-  const refresh = () => { const rs = filt(); table.update(rs); count.textContent = `${fmt.n(rs.length)} articles · their gain ${fmt.usd(d3.sum(rs, (r) => r.pg))} in the planning week`; };
+  /* knock-on of these price changes on linked articles in other families (cross_links.json), first-order: each change on its own */
+  const knock = (rs) => CROSS ? d3.sum(rs.filter((r) => r.chg), (r) => knockOn(r, r.chg / 100, PW ? perShare : () => 1).gp) : null;
+  const refresh = () => { const rs = filt(); table.update(rs); const k = knock(rs);
+    count.textContent = `${fmt.n(rs.length)} articles · their gain ${fmt.usd(d3.sum(rs, (r) => r.pg))} in the planning week` + (k ? ` · knock-on on linked articles in other families ${fmt.usdSigned(k)}` : ''); };
+  if (CROSS === undefined) loadCross().then(() => refresh());
   const chip = (key, val, label, n) => { const b = el('button', { class: 'chip', 'aria-pressed': String(PL[key] === val), onclick: () => { PL[key] = val; b.parentElement.querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', 'false')); b.setAttribute('aria-pressed', 'true'); refresh(); } }, label, n != null ? el('span', { class: 'n' }, fmt.n(n)) : null); return b; };
   const sel = (key, label, opts) => el('select', { class: 'sel', 'aria-label': label, onchange: (e) => { PL[key] = e.target.value; refresh(); } }, el('option', { value: '' }, label), opts.map((o) => el('option', { value: o, selected: PL[key] === o || null }, o)));
   const exportBtn = el('button', { class: 'btn', onclick: () => csvDownload(PL.plan === 'custom' ? 'fresmart_recommended_prices_your_plan.csv' : 'fresmart_recommended_prices.csv', [['Code', 'code'], ['Article', 'name'], ['MainGroup', 'group'], ['SubGroup', 'sub'],
@@ -1234,6 +1379,7 @@ V.simulator = () => {
       el('span', { class: 'r-name' }, s.name), el('span', { class: 'r-sub' }, `${s.group} › ${s.sub} › ${s.sd} · ${s.code}`), el('span', { class: 'r-chg' }, chgPill(s.chg)))) : [el('div', { class: 'note', style: 'padding:8px' }, 'No article on the shelf matches')])); res.hidden = false; });
   function draw() {
     const s = BY_CODE.get(SIM.code), f = PW ? perShare(s.code) : 1; const p = simScaled(s, SIM.d / 100, f);
+    const knockBox = el('div', {});
     const slider = el('input', { class: 'slider', type: 'range', min: -15, max: 15, step: 1, value: SIM.d, 'aria-label': 'Price change', oninput: (e) => { SIM.d = +e.target.value; draw(); } });
     left.replaceChildren(el('div', { class: 'combo' }, input, res),
       el('div', {}, pathEl(s, s.code), el('h2', { style: 'font-family:var(--f-display);font-weight:500;font-size:21px;margin:4px 0 6px;color:var(--ink)' }, s.name),
@@ -1245,7 +1391,15 @@ V.simulator = () => {
       el('dl', { class: 'kv' }, el('dt', {}, 'Shelf price'), el('dd', {}, p.shelf ? fmt.kz(p.shelf) : '–'), el('dt', {}, 'Units in period'), el('dd', {}, `${fmt.n(p.units)} (${fmt.pct(p.unitsPct)})`),
         el('dt', {}, 'Margin after IVA'), el('dd', {}, fmt.pct(p.margin, 1, false)), el('dt', {}, 'Gross profit in period'), el('dd', {}, fmt.usd(p.gp)),
         el('dt', {}, 'Gain, likely'), el('dd', { class: p.gain >= 0 ? 'up' : 'down' }, el('b', {}, fmt.usdSigned(p.gain))), el('dt', {}, 'Gain, cautious'), el('dd', {}, fmt.usdSigned(p.gainS)), el('dt', {}, 'Gain, optimistic'), el('dd', {}, fmt.usdSigned(p.gainO))),
-      el('p', { class: 'note' }, `Tested range ${s.down != null ? `−${(s.down * 100).toFixed(0)}% to +${(s.up * 100).toFixed(0)}%` : 'unknown'} (shaded). Outside it the model has no evidence. This view counts the article's own sales only; the plan also counts shoppers switching between brands.`));
+      knockBox,
+      el('p', { class: 'note' }, `Tested range ${s.down != null ? `−${(s.down * 100).toFixed(0)}% to +${(s.up * 100).toFixed(0)}%` : 'unknown'} (shaded). Outside it the model has no evidence. Like articles (same short description) are not counted here; the plan counts them.`));
+    loadCross().then(() => { const k = knockOn(s, SIM.d / 100, PW ? perShare : () => 1);
+      if (!k.rows.length) { knockBox.replaceChildren(el('p', { class: 'note' }, 'No proven link with articles from other families: the gain is this article\'s own.')); return; }
+      knockBox.replaceChildren(el('div', { class: 'section-t' }, `Knock-on on ${k.rows.length} linked article${k.rows.length > 1 ? 's' : ''}, other families`),
+        el('dl', { class: 'kv' }, ...k.rows.sort((a, b) => Math.abs(b.gp) - Math.abs(a.gp)).slice(0, 8).flatMap((r) => [el('dt', {}, r.b.name, ' ', linkType(r.c)),
+          el('dd', {}, `${fmt.n(r.du)} units · `, el('b', { class: r.gp >= 0 ? 'up' : 'down' }, fmt.usdSigned(r.gp)))]),
+          el('dt', {}, el('b', {}, 'Knock-on gross profit')), el('dd', {}, el('b', { class: k.gp >= 0 ? 'up' : 'down' }, fmt.usdSigned(k.gp)), ` (${fmt.usdSigned(k.lo)} to ${fmt.usdSigned(k.hi)})`),
+          el('dt', {}, el('b', {}, 'Total gain incl. linked')), el('dd', {}, el('b', { class: p.gain + k.gp >= 0 ? 'up' : 'down' }, fmt.usdSigned(p.gain + k.gp))))); });
     right.replaceChildren(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Gross-profit gain at every price'), el('p', { class: 'sub' }, `In the period ${perTxt}. ` + 'Likely gain (line), cautious to optimistic range (gold), the plan’s price (gold dot) and your price (dashed)'))), chart,
       el('div', { class: 'legend' }, el('span', {}, el('i', { style: 'background:var(--plum)' }), 'Likely'), el('span', {}, el('i', { style: 'background:var(--gold-100)' }), 'Cautious – optimistic'), el('span', {}, el('i', { style: 'background:var(--plum-50);border:1px solid var(--line)' }), 'Tested range')));
     later(() => curveChart(chart, s, SIM.d, 360, f));
@@ -1883,17 +2037,22 @@ V.kvi = () => {
 
 // ---------------------------------------------------------------- router, nav, search
 function buildNav() {
+  flowSet();
   const nav = $('#nav');
   nav.replaceChildren(...PAGES.map(([g, ps]) => el('div', { class: 'nav-group' }, el('div', { class: 'nav-label' }, g),
-    ps.map(([id, t, ic]) => { const lk = locked(id); const b = el('button', { class: 'nav-btn' + (lk ? ' locked' : ''), 'data-page': id, 'aria-disabled': lk ? 'true' : null, title: lk ? 'Opens after the step before is confirmed' : null, onclick: () => go(id) }, svgIcon(ic), t);
+    ps.filter(([id]) => pageShown(id)).map(([id, t, ic]) => { const lk = locked(id); const b = el('button', { class: 'nav-btn' + (lk ? ' locked' : ''), 'data-page': id, 'aria-disabled': lk ? 'true' : null, title: lk ? 'Opens after the step before is confirmed' : null, onclick: () => go(id) }, svgIcon(ic), t);
       if (FLOW.includes(id)) b.append(el('span', { class: 'nav-flow' + (DONE.includes(id) ? ' done' : '') }, DONE.includes(id) ? '✓' : lk ? '🔒' : String(FLOW.indexOf(id) + 1)));
       if (id === 'prices' && !lk) b.append(el('span', { class: 'nav-count' }, fmt.n(M.plan.rises)));
       if (id === 'rules') b.append(el('span', { class: 'nav-count' }, fmt.n(M.plan.flagged)));
       return b; }))));
 }
 // guided flow: the pricing steps open one at a time, each after the one before is confirmed
-const FLOW = PAGES[0][1].map(([id]) => id);
-let DONE = store.get('flow', []).filter((id) => FLOW.includes(id)), NOTICE = '';
+/* Competitor prices is a KVI step: it shows (sidebar and steps) only when the KVIs set is picked */
+const ALL_FLOW = PAGES[0][1].map(([id]) => id);
+const pageShown = (id) => id !== 'competitors' || SETK === 'kvi';
+let FLOW = ALL_FLOW.filter(pageShown);
+function flowSet() { FLOW = ALL_FLOW.filter(pageShown); }
+let DONE = store.get('flow', []).filter((id) => ALL_FLOW.includes(id)), NOTICE = '';
 const flowOpen = () => { const i = FLOW.findIndex((id) => !DONE.includes(id)); return i < 0 ? FLOW.length - 1 : i; };   // last step that can be opened
 const locked = (id) => FLOW.includes(id) && FLOW.indexOf(id) > flowOpen();
 function flowSave() { store.set('flow', DONE); buildNav(); }
@@ -1908,7 +2067,7 @@ function confirmStep(id) { const need = FLOW_NEED[id] && FLOW_NEED[id](); if (ne
   if (!DONE.includes(id)) DONE.push(id); flowSave(); const i = FLOW.indexOf(id); if (i < FLOW.length - 1) go(FLOW[i + 1]); else render(); }
 function flowReset() { DONE = []; flowSave(); go('today'); }
 function flowBar(id) {
-  const i = FLOW.indexOf(id); const all = DONE.length === FLOW.length;
+  const i = FLOW.indexOf(id); const all = FLOW.every((f) => DONE.includes(f));
   return el('div', { class: 'flow-bar' }, el('div', { class: 'flow-steps' }, FLOW.map((f, j) => el('button', { class: 'flow-step' + (DONE.includes(f) ? ' done' : '') + (f === id ? ' cur' : ''), disabled: locked(f) || null,
       title: locked(f) ? 'Confirm the steps before to open this' : TITLES[f], onclick: () => go(f) }, el('span', { class: 'flow-n' }, DONE.includes(f) ? '✓' : locked(f) ? '🔒' : String(j + 1)), el('span', { class: 'flow-t' }, TITLES[f])))),
     el('div', { class: 'flow-meta' }, all ? `All ${FLOW.length} steps confirmed` : `Step ${i + 1} of ${FLOW.length}`, DONE.length ? el('button', { class: 'linkbtn', onclick: () => { if (confirm('Lock all steps again and start from Today’s price?')) flowReset(); } }, 'Start again') : null));
@@ -1925,6 +2084,7 @@ function go(id) { if (!V[id] || !TITLES[id]) id = 'today'; if (locked(id)) { NOT
   if (location.hash === '#' + id) render(); else location.hash = id; }
 function render() {
   let id = V[location.hash.slice(1)] && TITLES[location.hash.slice(1)] ? location.hash.slice(1) : 'today';
+  if (!pageShown(id)) { id = 'today'; history.replaceState(null, '', '#today'); }
   if (locked(id)) { NOTICE = NOTICE || `${TITLES[id]} opens after you confirm ${TITLES[FLOW[flowOpen()]]}.`; id = FLOW[flowOpen()]; history.replaceState(null, '', '#' + id); }
   document.querySelectorAll('.nav-btn').forEach((b) => b.setAttribute('aria-current', b.dataset.page === id ? 'page' : 'false'));
   $('#crumb').textContent = TITLES[id];
