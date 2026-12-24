@@ -108,9 +108,10 @@ function setPicker() {
   sub.replaceChildren(wrap);
 }
 const PAGES = [
-  ['Pricing', [['today', 'Today’s price', 'coin'], ['competitors', 'Competitor prices', 'tag'], ['elasticity', 'Price elasticity', 'curve'], ['forecast', 'Forecast & target', 'upload'],
+  ['Pricing', [['today', 'Today’s price', 'coin'], ['competitors', 'Competitor prices', 'tag'], ['forecast', 'Forecast & target', 'upload'],
     ['prices', 'Recommended price', 'tag'], ['simulator', 'Simulator', 'sliders'], ['final', 'Final price', 'layers']]],
   ['KVI & stores', [['kvi', 'KVI competitors', 'grid'], ['classes', 'Store class prices', 'layers'], ['cross', 'Cross elasticity', 'link']]],
+  ['Insights', [['elasticity', 'Price elasticity', 'curve']]],
   ['Control', [['monitoring', 'Monitoring', 'activity'], ['stockouts', 'Stock health', 'box']]],
 ];
 const TITLES = Object.fromEntries(PAGES.flatMap(([, ps]) => ps.map(([id, t]) => [id, t])));
@@ -442,6 +443,26 @@ const artCell = (s) => el('div', { class: 'art' }, el('div', { class: 'name' }, 
 const artCellRaw = (code, name) => { const s = BY_CODE.get(String(code)); return s ? artCell(s) : el('div', { class: 'art' }, el('div', { class: 'name' }, name), el('div', { class: 'path' }, String(code))); };
 const bandOf = (e) => e == null ? 'Not measured' : e <= -2 ? 'Highly elastic' : e <= -1 ? 'Elastic' : e <= -0.5 ? 'Moderate' : 'Inelastic';
 const BAND_TONE = { 'Highly elastic': 'bad', Elastic: 'warn', Moderate: 'plum', Inelastic: 'ok', 'Not measured': '' };
+/* price sensitivity score 0-100, for everyone: from the units lost on a 10% price rise (rise elasticity) */
+const SENS = [[80, 'Very sensitive', 's5', 'shoppers drop it fast: a price rise costs a lot of sales'], [60, 'Sensitive', 's4', 'a price rise costs clearly fewer sales'],
+  [40, 'Moderate', 's3', 'a price rise costs some sales'], [20, 'Low sensitivity', 's2', 'a price rise costs few sales'], [0, 'Not sensitive', 's1', 'shoppers keep buying: sales barely move']];
+const sensLoss = (s) => { const e = s.e_rise ?? s.e; return e == null ? null : (1 - Math.pow(1.1, e)) * 100; };   // % units lost on +10% price
+const sensScaleF = d3.scaleLinear().domain([0, 2, 5, 10, 15, 30]).range([0, 20, 40, 60, 80, 100]).clamp(true);
+const sensScore = (s) => { const l = sensLoss(s); return l == null ? null : Math.round(sensScaleF(Math.max(0, l))); };
+const sensBand = (v) => v == null ? null : SENS.find(([lo]) => v >= lo);
+const sensPill = (s) => { const v = sensScore(s), b = sensBand(v); return b ? el('span', { class: 'sens-pill ' + b[2], title: 'Price sensitivity score 0-100' }, el('b', {}, v), b[1]) : el('span', { class: 'muted' }, 'Not measured'); };
+const sensBar = (s) => { const v = sensScore(s), b = sensBand(v); return b ? el('span', { class: 'sens-mini ' + b[2] }, el('i', { style: `width:${Math.max(4, v)}%` })) : null; };
+const sensMeaning = (s) => { const l = sensLoss(s); return l == null ? 'not measured' : `+10% price → about ${fmt.n(Math.max(0, l), l < 10 ? 1 : 0)}% fewer units`; };
+const sureLabel = (c) => c === 'High' ? pill('Very sure', 'ok') : c === 'Low' ? pill('Not so sure', 'warn') : c ? pill('Fairly sure', '') : '–';
+function sensMeter(s) {   // big score with a 5-zone meter and plain-language meaning
+  const v = sensScore(s), b = sensBand(v);
+  if (!b) return el('div', { class: 'sens-card' }, el('p', { class: 'note' }, 'No price sensitivity score: too little sales history or price change to measure it.'));
+  return el('div', { class: 'sens-card' },
+    el('div', { class: 'sens-top' }, el('div', { class: 'sens-big ' + b[2] }, el('span', {}, v), el('small', {}, '/100')),
+      el('div', { class: 'sens-txt' }, el('div', { class: 'sens-k' }, 'Price sensitivity score'), el('div', { class: 'sens-l ' + b[2] }, b[1]), el('div', { class: 'sens-m' }, `${sensMeaning(s)}: ${b[3]}.`))),
+    el('div', { class: 'sens-meter' }, ...SENS.slice().reverse().map(([lo, lab, k]) => el('div', { class: 'sens-z ' + k + (b[2] === k ? ' on' : '') }, el('span', {}, lab))), el('em', { style: `left:${v}%` })),
+    el('div', { class: 'sens-scale' }, el('span', {}, '0 · sales barely move'), el('span', {}, '100 · sales drop fast')));
+}
 const uniq = (a) => [...new Set(a)].filter((x) => x != null).sort();
 const store = { get(k, d) { try { const v = localStorage.getItem('fps-' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem('fps-' + k, JSON.stringify(v)); } catch (e) { /* storage blocked */ } } };
@@ -947,7 +968,8 @@ function todayArticle(s) {
       el('div', { class: 'toolbar' }, el('button', { class: 'btn', onclick: () => { SEL.code = ''; store.set('sel', SEL); render(); } }, '← All articles'), el('button', { class: 'btn', onclick: () => go('elasticity') }, 'Price elasticity →'), el('button', { class: 'btn primary', onclick: () => openSku(s.code) }, 'Recommendation')))),
     el('div', { class: 'kpis' }, shelfKpi, kpi('Margin after IVA', fmt.pct(s.m_now, 1, false), 'sales minus IVA minus cost', s.m_now < 0 ? 'down' : ''),
       kpi('Revenue, 52 weeks', fmt.usd(s.rev), `gross profit ${fmt.usd(s.gp_now)}`), kpi('Units, next 52 weeks', fmt.n(s.units), 'forecast at today’s price'),
-      kpi('Price moved, 26 weeks', s.repriced == null ? '–' : fmt.pct(s.repriced), 'regular price, last 4 weeks vs 14-26 weeks ago'), kpi('Stock-out weeks', s.stockout == null ? '–' : fmt.pct(s.stockout, 1, false), 'of store-weeks, last 13')),
+      kpi('Price moved, 26 weeks', s.repriced == null ? '–' : fmt.pct(s.repriced), 'regular price, last 4 weeks vs 14-26 weeks ago'), kpi('Stock-out weeks', s.stockout == null ? '–' : fmt.pct(s.stockout, 1, false), 'of store-weeks, last 13'),
+      kpi('Price sensitivity', sensScore(s) == null ? '–' : el('span', {}, `${sensScore(s)}`, el('small', { class: 'muted' }, ' /100')), sensBand(sensScore(s)) ? el('span', {}, el('b', {}, sensBand(sensScore(s))[1]), ` · ${sensMeaning(s)}`) : 'not measured')),
     crCard(s),
     byStore,
     linkedCard(s),
@@ -981,15 +1003,15 @@ V.elasticity = () => {
     box.replaceChildren(SEL.code && BY_CODE.get(SEL.code) ? elasArticle(BY_CODE.get(SEL.code)) : elasSelection());
   }
   draw();
-  return [head('Step 3', 'Price elasticity', 'How strongly customers react to a price change for each article: what it means, how sure we are, and where the evidence ends.'),
-    el('div', { class: 'explain' }, el('b', {}, 'What the number means. '), 'Price elasticity is the % change in units for a 1% change in price. At ', el('b', {}, '−1.0'),
-      ', a 10% rise loses about 10% of units. At ', el('b', {}, '−0.3'), ' customers barely react (a rise is safe for profit); at ', el('b', {}, '−2.5'),
-      ' they react strongly (a rise loses profit, a cut may win it). Rises and cuts are measured apart, because customers often react more to one than the other.'), filter, box];
+  return [head('Insights', 'Price elasticity', 'How strongly shoppers react to a price change, as a simple score from 0 to 100: what it means, how sure we are, and where the evidence ends.'),
+    el('div', { class: 'explain sens-explain' }, el('b', {}, 'How to read the score. '), 'The price sensitivity score tells how much sales fall when the price goes up. ',
+      el('b', {}, '0-19 Not sensitive'), ' (sales barely move: a rise is safe), ', el('b', {}, '20-39 Low'), ', ', el('b', {}, '40-59 Moderate'), ', ', el('b', {}, '60-79 Sensitive'), ', ',
+      el('b', {}, '80-100 Very sensitive'), ' (sales drop fast: keep the price sharp). Each article also says what a 10% rise does to its units and how sure we are. The technical value (elasticity) stays in the table for analysts.'), filter, box];
 };
 function elasSelection() {
   const rows = SKUS.filter((s) => inSel(s) && s.e != null);
-  const bands = d3.rollups(rows, (v) => ({ n: v.length, rev: d3.sum(v, (s) => s.rev) }), (s) => bandOf(s.e)); const tot = d3.sum(rows, (s) => s.rev) || 1;
-  const order = ['Highly elastic', 'Elastic', 'Moderate', 'Inelastic'];
+  const bands = d3.rollups(rows, (v) => ({ n: v.length, rev: d3.sum(v, (s) => s.rev) }), (s) => (sensBand(sensScore(s)) || [, 'Not measured'])[1]); const tot = d3.sum(rows, (s) => s.rev) || 1;
+  const order = SENS.map(([, lab]) => lab), tone = { 'Very sensitive': 'down', Sensitive: 'down', 'Not sensitive': 'up', 'Low sensitivity': 'up' };
   const dist = el('div', { class: 'chart' });
   later(() => { // strip chart: every article's rise elasticity, sized by revenue
     dist.replaceChildren(); const h = 150; const { w } = measure(dist, h); const m = { t: 10, r: 14, b: 30, l: 14 };
@@ -1004,12 +1026,16 @@ function elasSelection() {
       .on('mouseleave', hideTip).on('click', (ev, s) => { SEL.code = s.code; store.set('sel', SEL); render(); });
   });
   return el('div', { style: 'display:grid;gap:18px' },
-    el('div', { class: 'kpis' }, order.map((b) => { const x = bands.find((y) => y[0] === b); return kpi(b, x ? fmt.n(x[1].n) : '0', x ? `${(x[1].rev / tot * 100).toFixed(0)}% of revenue` : 'no articles'); })),
-    card('Every article in this selection', 'Rise elasticity; bigger dot = more revenue. Left = customers react strongly, right = they barely react. Click a dot for the article.', dist),
+    el('div', { class: 'kpis' }, order.map((b) => { const x = bands.find((y) => y[0] === b), lo = SENS.find(([, l]) => l === b)[0]; return kpi(`${b} · ${lo}-${lo === 80 ? 100 : lo + 19}`, x ? fmt.n(x[1].n) : '0', x ? `articles · ${(x[1].rev / tot * 100).toFixed(0)}% of revenue` : 'no articles', tone[b]); })),
+    card('Every article in this selection', 'Each dot is an article (technical value: rise elasticity); bigger dot = more revenue. Left = shoppers react strongly (high score), right = they barely react (low score). Click a dot for the article.', dist),
     elasCard(dataTable({ rows, sort: { k: 'rev', dir: -1 }, pageSize: 100,
-      groups: [['Article', 1, 0], ['Price elasticity', 3, 1], ['Sales', 1, 2]], onRow: (r) => { SEL.code = r.code; store.set('sel', SEL); render(); }, cols: [
-      { h: 'Article', key: 'name', f: artCell }, { h: 'Rise', key: 'e_rise', num: 1, f: (r) => r.e_rise.toFixed(2) }, { h: 'Cut', key: 'e_cut', num: 1, f: (r) => r.e_cut.toFixed(2) },
-      { h: 'Band', key: 'e', f: (r) => pill(bandOf(r.e), BAND_TONE[bandOf(r.e)]) }, { h: 'Revenue', key: 'rev', num: 1, f: (r) => fmt.usd(r.rev) }] })));
+      groups: [['Article', 1, 0], ['Price sensitivity, for everyone', 3, 1], ['For analysts (elasticity)', 2, 2], ['Sales', 1, 0]], onRow: (r) => { SEL.code = r.code; store.set('sel', SEL); render(); }, cols: [
+      { h: 'Article', key: 'name', f: artCell },
+      { h: 'Score', key: 'sens', sortv: (r) => sensScore(r), f: (r) => el('div', { class: 'sens-cell' }, sensPill(r), sensBar(r)) },
+      { h: 'If the price goes up 10%', key: 'loss', num: 1, sortv: (r) => sensLoss(r), f: (r) => { const l = sensLoss(r); return l == null ? '–' : el('b', { class: 'down' }, `−${fmt.n(Math.max(0, l), l < 10 ? 1 : 0)}% units`); } },
+      { h: 'How sure', key: 'conf', sortv: (r) => ({ High: 3, Medium: 2, Low: 1 }[r.conf] || 0), f: (r) => sureLabel(r.conf) },
+      { h: 'Rise', key: 'e_rise', num: 1, f: (r) => r.e_rise.toFixed(2) }, { h: 'Cut', key: 'e_cut', num: 1, f: (r) => r.e_cut.toFixed(2) },
+      { h: 'Revenue', key: 'rev', num: 1, f: (r) => fmt.usd(r.rev) }] })));
 }
 function elasCard(table) {   // the Articles table on Price elasticity, with Full screen / Show all rows
   const sec = el('section', { class: 'card xr-card pl-card' }), view = xrView(sec);
@@ -1020,7 +1046,7 @@ function elasArticle(s) {
   const wrap = el('div', { style: 'display:grid;gap:18px' });
   const back = el('div', { class: 'toolbar' }, el('button', { class: 'btn', onclick: () => { SEL.code = ''; store.set('sel', SEL); render(); } }, '← All articles'), el('button', { class: 'btn', onclick: () => go('today') }, '← Today’s price'),
     el('button', { class: 'btn primary', onclick: () => { SIM.code = s.code; SIM.d = Math.round(s.chg); go('simulator'); } }, 'Try a price →'));
-  wrap.append(el('section', { class: 'card' }, el('div', { class: 'card-head' }, articleHead(s, pill(bandOf(s.e), BAND_TONE[bandOf(s.e)]), pill(s.conf + ' confidence', s.conf === 'High' ? 'ok' : s.conf === 'Low' ? 'warn' : '')), back)));
+  wrap.append(el('section', { class: 'card' }, el('div', { class: 'card-head' }, articleHead(s, sensPill(s), sureLabel(s.conf)), back)), sensMeter(s));
   if (s.e == null || !simulate(s, 0.05)) { wrap.append(el('div', { class: 'banner warn' }, 'This article has no measured price elasticity (too little sales history or price variation), so the plan holds its price.')); return wrap; }
   if (s.e_plan != null && M.selection && Math.abs(s.e_plan - s.e) > 0.005) wrap.append(el('div', { class: 'banner info' }, `Price elasticity ${s.e.toFixed(2)}, re-estimated with ${M.selection.elasticity_date}. The current price plan was built with ${s.e_plan.toFixed(2)}.`));
   const up = simulate(s, 0.05), dn = simulate(s, -0.05);
@@ -2219,7 +2245,7 @@ function render() {
   document.querySelectorAll('.nav-btn').forEach((b) => b.setAttribute('aria-current', b.dataset.page === id ? 'page' : 'false'));
   $('#crumb').textContent = TITLES[id];
   const c = $('#content'); const kids = V[id]().filter(Boolean);
-  if (FLOW.includes(id)) { kids.unshift(flowBar(id)); if (NOTICE) kids.splice(1, 0, el('div', { class: 'banner warn' }, NOTICE)); kids.push(flowFoot(id)); }
+  if (FLOW.includes(id)) { const eb = kids[0] && kids[0].querySelector && kids[0].querySelector('.eyebrow'); if (eb) eb.textContent = `Step ${FLOW.indexOf(id) + 1}`; kids.unshift(flowBar(id)); if (NOTICE) kids.splice(1, 0, el('div', { class: 'banner warn' }, NOTICE)); kids.push(flowFoot(id)); }
 
   NOTICE = ''; c.replaceChildren(...kids); window.scrollTo(0, 0); $('.side').classList.remove('open');
 }
