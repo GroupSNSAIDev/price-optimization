@@ -485,3 +485,54 @@ table.t td .pill { font-size: 11px; }
 .combo-check { width: 16px; height: 16px; }
 .combo-opt.cur .combo-check { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%233F7A1C' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center no-repeat; }
 .combo-none { padding: 8px 10px; font-size: 12.5px; color: var(--muted); text-transform: none; letter-spacing: 0; font-weight: 400; }
+
+/* Today's price: premium tabs over the tables */
+.ptabs { display: flex; gap: 6px; padding: 6px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); width: fit-content; max-width: 100%; overflow-x: auto; }
+.ptab { appearance: none; border: 0; background: none; display: inline-flex; align-items: center; gap: 10px; padding: 9px 16px 9px 10px; border-radius: 11px; cursor: pointer; font: 600 14px/1.2 var(--f-body); color: var(--ink-2); white-space: nowrap; transition: background .15s, color .15s; }
+.ptab:hover { background: var(--plum-50); color: var(--plum); }
+.ptab-ic { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: var(--plum-50); color: var(--plum); border: 1px solid var(--plum-100); }
+.ptab-ic svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ptab-n { font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; padding: 2px 9px; border-radius: 999px; background: var(--line-2); color: var(--muted); }
+.ptab[aria-selected="true"] { background: linear-gradient(135deg, var(--plum-600), var(--plum)); color: #fff; box-shadow: 0 8px 20px -10px rgba(63, 122, 28, .8); }
+.ptab[aria-selected="true"] .ptab-ic { background: rgba(255, 255, 255, .16); border-color: rgba(255, 255, 255, .22); color: #fff; }
+.ptab[aria-selected="true"] .ptab-n { background: rgba(255, 255, 255, .2); color: #fff; }
+.xr-left { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+.sak-store { display: flex; align-items: center; gap: 10px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.sak-store .combo { width: 290px; }
+
+/* price sensitivity score */
+:root { --s1: #2F8F4E; --s2: #6FAE3A; --s3: #D9A21B; --s4: #E5730E; --s5: #C8382B; }
+.sens-pill { display: inline-flex; align-items: center; gap: 7px; padding: 3px 10px 3px 4px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--line-2); color: var(--ink-2); }
+.sens-pill b { min-width: 26px; height: 22px; padding: 0 6px; box-sizing: border-box; border-radius: 999px; display: grid; place-items: center; color: #fff; font-variant-numeric: tabular-nums; font-size: 12px; }
+.sens-pill.s1 { background: #E6F4EA; color: #1F6B38; } .sens-pill.s1 b { background: var(--s1); }
+.sens-pill.s2 { background: #EEF6E3; color: #4A7A22; } .sens-pill.s2 b { background: var(--s2); }
+.sens-pill.s3 { background: #FBF3DC; color: #8A6400; } .sens-pill.s3 b { background: var(--s3); }
+.sens-pill.s4 { background: #FDEBD8; color: #9A4A06; } .sens-pill.s4 b { background: var(--s4); }
+.sens-pill.s5 { background: #FBE4E1; color: #9B2318; } .sens-pill.s5 b { background: var(--s5); }
+.sens-cell { display: grid; gap: 5px; justify-items: start; }
+.sens-mini { display: block; width: 120px; height: 5px; border-radius: 999px; background: var(--line-2); overflow: hidden; }
+.sens-mini i { display: block; height: 100%; border-radius: 999px; }
+.sens-mini.s1 i { background: var(--s1); } .sens-mini.s2 i { background: var(--s2); } .sens-mini.s3 i { background: var(--s3); } .sens-mini.s4 i { background: var(--s4); } .sens-mini.s5 i { background: var(--s5); }
+.sens-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); padding: 22px 24px; display: grid; gap: 16px; }
+.sens-top { display: flex; gap: 22px; align-items: center; flex-wrap: wrap; }
+.sens-big { font-family: var(--f-display); font-size: 64px; line-height: 1; font-weight: 500; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.sens-big small { font-size: 18px; color: var(--muted); font-family: var(--f-body); margin-left: 4px; letter-spacing: 0; }
+.sens-big.s1, .sens-l.s1 { color: var(--s1); } .sens-big.s2, .sens-l.s2 { color: var(--s2); } .sens-big.s3, .sens-l.s3 { color: #B8860B; } .sens-big.s4, .sens-l.s4 { color: var(--s4); } .sens-big.s5, .sens-l.s5 { color: var(--s5); }
+.sens-txt { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.sens-k { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.sens-l { font-family: var(--f-display); font-size: 26px; font-weight: 500; line-height: 1.15; }
+.sens-m { color: var(--ink-2); font-size: 14px; }
+.sens-meter { position: relative; display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; height: 30px; }
+.sens-z { border-radius: 6px; display: grid; place-items: center; font-size: 11px; font-weight: 600; color: #fff; opacity: .35; transition: opacity .2s; overflow: hidden; white-space: nowrap; }
+.sens-z.on { opacity: 1; box-shadow: 0 6px 14px -8px rgba(0, 0, 0, .5); }
+.sens-z.s1 { background: var(--s1); } .sens-z.s2 { background: var(--s2); } .sens-z.s3 { background: var(--s3); } .sens-z.s4 { background: var(--s4); } .sens-z.s5 { background: var(--s5); }
+.sens-meter em { position: absolute; top: -6px; bottom: -6px; width: 4px; translate: -50% 0; border-radius: 3px; background: var(--ink); box-shadow: 0 0 0 2px #fff; }
+.sens-scale { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
+
+/* link strength (one-hue scale: stronger = deeper) */
+.sens-pill.l1 { background: #F0F2EE; color: #6A6F66; } .sens-pill.l1 b { background: #A9B2A2; }
+.sens-pill.l2 { background: #E9F3E1; color: #4F7A2E; } .sens-pill.l2 b { background: #8DBF63; }
+.sens-pill.l3 { background: #E0EFD4; color: #3F6F1C; } .sens-pill.l3 b { background: #5F9824; }
+.sens-pill.l4 { background: #D5E9C4; color: #2F5E14; } .sens-pill.l4 b { background: #3F7A1C; }
+.sens-pill.l5 { background: #C9E1B4; color: #1F4510; } .sens-pill.l5 b { background: #1F4F10; }
+.sens-mini.l1 i { background: #A9B2A2; } .sens-mini.l2 i { background: #8DBF63; } .sens-mini.l3 i { background: #5F9824; } .sens-mini.l4 i { background: #3F7A1C; } .sens-mini.l5 i { background: #1F4F10; }
