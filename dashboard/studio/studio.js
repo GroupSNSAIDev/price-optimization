@@ -110,8 +110,8 @@ function setPicker() {
 const PAGES = [
   ['Pricing', [['today', 'Today’s price', 'coin'], ['competitors', 'Competitor prices', 'tag'], ['forecast', 'Forecast & target', 'upload'],
     ['prices', 'Recommended price', 'tag'], ['simulator', 'Simulator', 'sliders'], ['final', 'Final price', 'layers']]],
-  ['KVI & stores', [['kvi', 'KVI competitors', 'grid'], ['classes', 'Store class prices', 'layers'], ['cross', 'Cross elasticity', 'link']]],
-  ['Insights', [['elasticity', 'Price elasticity', 'curve']]],
+  ['KVI & stores', [['kvi', 'KVI competitors', 'grid'], ['classes', 'Store class prices', 'layers']]],
+  ['Insights', [['elasticity', 'Price elasticity', 'curve'], ['cross', 'Cross elasticity', 'link']]],
   ['Control', [['monitoring', 'Monitoring', 'activity'], ['stockouts', 'Stock health', 'box']]],
 ];
 const TITLES = Object.fromEntries(PAGES.flatMap(([, ps]) => ps.map(([id, t]) => [id, t])));
@@ -236,7 +236,17 @@ function loadCross() { return CROSS !== undefined ? Promise.resolve(CROSS) : get
 const crossOf = (code) => (CROSS && CROSS.links[code]) || { out: [], in: [] };
 const scoreBand = (v) => v == null ? '' : v >= 70 ? 'High' : v >= 50 ? 'Medium' : 'Low';
 const scorePill = (v) => v == null ? '–' : el('span', { class: 'pill ' + ({ High: 'ok', Medium: '', Low: 'warn' }[scoreBand(v)]), title: 'Reliability score 0-100' }, `${v} · ${scoreBand(v)}`);
-const linkType = (c) => c < 0 ? pill('Complement', 'bad') : pill('Substitute', 'ok');
+const linkType = (c) => c < 0 ? el('span', { class: 'pill bad', title: 'Complement: when one gets dearer, both sell less' }, 'Bought together') : el('span', { class: 'pill ok', title: 'Substitute: when one gets dearer, shoppers switch to the other' }, 'Shoppers switch');
+/* link strength 0-100, for everyone: from how much the other article's units move on a 10% price rise */
+const LINKB = [[80, 'Very strong', 'l5'], [60, 'Strong', 'l4'], [40, 'Moderate', 'l3'], [20, 'Weak', 'l2'], [0, 'Very weak', 'l1']];
+const linkScaleF = d3.scaleLinear().domain([0, 1, 2, 4, 6, 10]).range([0, 20, 40, 60, 80, 100]).clamp(true);
+const linkStr = (c) => c == null ? null : Math.round(linkScaleF(Math.abs(c) * 10));
+const linkBand = (v) => v == null ? null : LINKB.find(([lo]) => v >= lo);
+const linkPill = (c) => { const v = linkStr(c), b = linkBand(v); return b ? el('span', { class: 'sens-pill ' + b[2], title: 'Link strength 0-100' }, el('b', {}, v), b[1]) : '–'; };
+const linkMini = (c) => { const v = linkStr(c), b = linkBand(v); return b ? el('span', { class: 'sens-mini ' + b[2] }, el('i', { style: `width:${Math.max(4, v)}%` })) : null; };
+const linkSure = (score) => score == null ? pill('Family estimate', '') : score >= 70 ? pill('Very sure', 'ok') : score >= 50 ? pill('Fairly sure', '') : pill('Not so sure', 'warn');
+const linkSureK = (score) => score == null ? 'Family' : score >= 70 ? 'High' : score >= 50 ? 'Medium' : 'Low';
+const linkSays = (c) => c < 0 ? `sells ${fmt.n(Math.abs(c) * 10, 1)}% less` : `sells ${fmt.n(c * 10, 1)}% more`;
 /* knock-on of a price change d (fraction) on this article's linked articles: units and gross profit there, over the period share f(code) */
 function knockOn(s, d, f = () => 1) {
   const rows = crossOf(s.code).out.map(([code, c, se, q, st]) => { const b = BY_CODE.get(code); if (!b || !(b.units > 0 && b.p_net > 0 && b.cost > 0)) return null;
@@ -254,11 +264,13 @@ function linkedCard(s, { compact = false } = {}) {
     const out = L.out.map((x) => row(...x, 'out')), inn = L.in.map((x) => row(...x, 'in'));
     const eff = (c) => `${fmt.pct(c * 10, 1)} units`;
     const tbl = (rows, head) => dataTable({ rows, sort: { k: 'abs', dir: -1 }, unit: 'links', onRow: (r) => r.b && openSku(r.code), cols: [
-      { h: head, key: 'name', f: (r) => r.b ? artCell(r.b) : el('div', { class: 'art' }, el('div', { class: 'name' }, r.name), el('div', { class: 'path' }, r.grp)) }, { h: 'Link', key: 'c', f: (r) => linkType(r.c) },
-      { h: '+10% price →', key: 'abs', num: 1, sortv: (r) => Math.abs(r.c), f: (r) => el('b', { class: r.c < 0 ? 'down' : 'up' }, eff(r.c)) },
+      { h: head, key: 'name', f: (r) => r.b ? artCell(r.b) : el('div', { class: 'art' }, el('div', { class: 'name' }, r.name), el('div', { class: 'path' }, r.grp)) },
+      { h: 'What happens', key: 'c', f: (r) => linkType(r.c) },
+      { h: 'Link strength', key: 'abs', sortv: (r) => Math.abs(r.c), f: (r) => el('div', { class: 'sens-cell' }, linkPill(r.c), linkMini(r.c)) },
+      { h: '+10% price →', key: 'eff', num: 1, sortv: (r) => r.c, f: (r) => el('b', { class: r.c < 0 ? 'down' : 'up' }, eff(r.c)) },
+      { h: 'How sure', key: 'score', sortv: (r) => r.score, f: (r) => linkSure(r.score) },
       { h: 'Cross elasticity', key: 'c2', num: 1, sortv: (r) => r.c, f: (r) => `${r.c.toFixed(3)} ± ${r.se.toFixed(3)}` },
-      { h: 'False-link risk', key: 'q', num: 1, f: (r) => r.q < 0.001 ? '<0.1%' : fmt.pct(r.q * 100, 1, false) },
-      { h: 'Score', key: 'score', num: 1, f: (r) => scorePill(r.score) }] });
+      { h: 'Reliability', key: 'score2', num: 1, sortv: (r) => r.score, f: (r) => scorePill(r.score) }] });
     const note = `Measured between different families (e.g. bread and butter) from weekly store sales, ${fmt.n(j.summary['Directed pairs screened (A price -> B units)'])} pairs of the top ${fmt.n(j.summary['Candidate articles (top revenue, ACTIVE)'])} articles tested. Store and week effects are taken out, so only differences between stores in the same week count. A link is kept only if it passes a 5% false-discovery check, a placebo check (a future price must not explain today's sales), has the same sign in both halves of the period, is smaller than the article's own price effect, and (substitutes) is in the same main group. Complement = both move together (this dearer → the other sells less); substitute = the other picks up the sales. From weekly sales, not till receipts.`;
     const kids = [];
     if (!out.length && !inn.length) kids.push(el('p', { class: 'note' }, `No proven link with an article from another family. Only the top ${fmt.n(j.summary['Candidate articles (top revenue, ACTIVE)'])} articles by revenue are tested.`));
@@ -1707,13 +1719,13 @@ V.cross = () => {
       return { kind: 'same', type: 'Substitute', cross: f.cross, raw: f.raw, se: f.se, t: f.measured && f.se ? f.raw / f.se : null, score: sc, band: scoreBand(sc), measured: f.measured,
         dn: [`Other ${fn} articles`, f.group, `${f.sub} · ${f.size - 1} other${f.size > 2 ? 's' : ''} in the family`], tn: BY_CODE.has(f.code) ? nm(f.code) : [f.name, f.group, f.sub], dcode: '', tcode: f.code, family: fn, famKey: f.family };
     });
-    const all = diff.concat(same);
-    const cnt = (rs) => `${fmt.n(rs.filter((r) => r.band === 'High').length)} High · ${fmt.n(rs.filter((r) => r.band === 'Medium').length)} Medium · ${fmt.n(rs.filter((r) => r.band === 'Low').length)} Low`;
+    const all = diff.concat(same); all.forEach((r) => { r.sure = linkSureK(r.score); r.str = linkStr(r.cross); });
+    const cnt = (rs) => `${fmt.n(rs.filter((r) => r.sure === 'High').length)} very sure · ${fmt.n(rs.filter((r) => r.sure === 'Medium').length)} fairly sure · ${fmt.n(rs.filter((r) => r.sure === 'Low').length)} not so sure`;
     const kp = el('div', { class: 'kpis' },
       kpi('Same family links', fmt.n(same.length), `${cnt(same)} · ${fmt.n(new Set(same.map((r) => r.famKey)).size)} families`, 'up'),
       kpi('Different family links', fmt.n(diff.length), cnt(diff)),
-      kpi('Complements', fmt.n(diff.filter((r) => r.type === 'Complement').length), 'both sell less when one gets dearer (different families)', 'down'),
-      kpi('Substitutes', fmt.n(all.filter((r) => r.type === 'Substitute').length), 'the other picks up the sales', 'up'),
+      kpi('Bought together', fmt.n(diff.filter((r) => r.type === 'Complement').length), 'one dearer → both sell less (complements)', 'down'),
+      kpi('Shoppers switch', fmt.n(all.filter((r) => r.type === 'Substitute').length), 'one dearer → the other sells more (substitutes)', 'up'),
       kpi('Pairs tested, different families', fmt.n(S['Directed pairs screened (A price -> B units)']), `top ${fmt.n(S['Candidate articles (top revenue, ACTIVE)'])} articles by revenue`));
     const funnel = card('How the different-family links were found', 'Every pair must pass all the checks; how many pairs are left after each one',
       barList([['Pairs tested', 'Pairs with an estimate'], ['Significant (p < 5%)', 'Significant at p<5% (before FDR)'], ['False-discovery check 5%', 'Pass FDR 5% (Benjamini-Hochberg)'],
@@ -1722,26 +1734,28 @@ V.cross = () => {
         .map(([label, k]) => ({ label, value: S[k], text: fmt.n(S[k]) }))),
       el('p', { class: 'note' }, 'Weekly sales by store, with store and week effects taken out: only differences between stores in the same week count, so chain-wide inflation, repricing waves and seasons drop out. From weekly sales, not till receipts: a link means the sales respond to the other article’s price, not that they share a basket.'));
     const body = el('div', { style: 'display:grid;gap:12px;min-width:0' });
-    const artC = (name, grp, sub2, code) => el('div', { class: 'art' }, el('div', { class: 'name' }, name), el('div', { class: 'path' }, [grp, sub2, code].filter(Boolean).join(' › ')));
+    const artC = (name, grp, sub2, code) => el('div', { class: 'art', style: 'min-width:210px' }, el('div', { class: 'name' }, name), el('div', { class: 'path' }, [grp, sub2, code].filter(Boolean).join(' › ')));
     const dash = (r, f) => r.kind === 'same' ? '–' : f();
     function draw() {
       const q = (CXV.q || '').toLowerCase();
       const search = el('input', { class: 'inp', type: 'search', placeholder: 'Search an article, code or family', value: CXV.q, style: 'min-width:260px', oninput: (e) => { CXV.q = e.target.value; save(); clearTimeout(search.t); search.t = setTimeout(() => { draw(); const s2 = body.querySelector('input[type=search]'); s2.focus(); s2.setSelectionRange(s2.value.length, s2.value.length); }, 250); } });
-      const rs = all.filter((r) => (!CXV.kind || r.kind === CXV.kind) && (!CXV.type || r.type === CXV.type) && (!CXV.band || r.band === CXV.band)
+      const rs = all.filter((r) => (!CXV.kind || r.kind === CXV.kind) && (!CXV.type || r.type === CXV.type) && (!CXV.band || r.sure === CXV.band)
         && (!q || [r.dcode, r.tcode, r.dn[0], r.tn[0], r.family || ''].some((x) => String(x).toLowerCase().includes(q))));
       const chip = (key, val, label) => el('button', { class: 'chip', 'aria-pressed': String(CXV[key] === val), onclick: () => { CXV[key] = val; save(); draw(); } }, label);
       body.replaceChildren(el('div', { class: 'toolbar', style: 'flex-wrap:wrap;gap:8px' }, search,
           el('div', { class: 'chips' }, chip('kind', '', 'Both'), chip('kind', 'same', `Same family (${same.length})`), chip('kind', 'diff', `Different family (${diff.length})`)),
-          el('div', { class: 'chips' }, chip('type', '', 'All'), chip('type', 'Complement', 'Complements'), chip('type', 'Substitute', 'Substitutes')),
-          el('div', { class: 'chips' }, chip('band', '', 'Any score'), chip('band', 'High', 'High'), chip('band', 'Medium', 'Medium'), chip('band', 'Low', 'Low'))),
-        dataTable({ rows: rs, sort: { k: 'score', dir: -1 }, unit: 'links', onRow: (r) => BY_CODE.has(r.tcode) ? openSku(r.tcode) : BY_CODE.has(r.dcode) && openSku(r.dcode), cols: [
+          el('div', { class: 'chips' }, chip('type', '', 'All'), chip('type', 'Complement', 'Bought together'), chip('type', 'Substitute', 'Shoppers switch')),
+          el('div', { class: 'chips' }, chip('band', '', 'Any'), chip('band', 'High', 'Very sure'), chip('band', 'Medium', 'Fairly sure'), chip('band', 'Low', 'Not so sure'))),
+        dataTable({ rows: rs, sort: { k: 'score', dir: -1 }, unit: 'links', groups: [['The link', 3, 0], ['For everyone', 4, 1], ['For analysts', 8, 2]], onRow: (r) => BY_CODE.has(r.tcode) ? openSku(r.tcode) : BY_CODE.has(r.dcode) && openSku(r.dcode), cols: [
           { h: 'Family', key: 'kind', f: (r) => r.kind === 'same' ? pill('Same family', 'ok') : pill('Different family', '') },
           { h: 'Price moves on', key: 'dn', sortv: (r) => r.dn[0], f: (r) => artC(r.dn[0], r.dn[1], r.dn[2], r.dcode) },
           { h: 'Article affected', key: 'tn', sortv: (r) => r.tn[0], f: (r) => artC(r.tn[0], r.tn[1], r.tn[2], r.tcode) },
-          { h: 'Link', key: 'type', f: (r) => linkType(r.cross) },
-          { h: 'Score', key: 'score', num: 1, sortv: (r) => r.score == null ? -1 : r.score, f: (r) => r.score == null ? pill('Family value', '') : scorePill(r.score) },
+          { h: 'What happens', key: 'type', f: (r) => linkType(r.cross) },
+          { h: 'Link strength', key: 'str', sortv: (r) => r.str, f: (r) => el('div', { class: 'sens-cell' }, linkPill(r.cross), linkMini(r.cross)) },
+          { h: 'If the first goes up 10%', key: 'eff', sortv: (r) => r.cross, f: (r) => el('span', {}, 'the second ', el('b', { class: r.cross < 0 ? 'down' : 'up' }, linkSays(r.cross))) },
+          { h: 'How sure', key: 'score', sortv: (r) => r.score == null ? -1 : r.score, f: (r) => linkSure(r.score) },
           { h: 'Cross elasticity', key: 'cross', num: 1, f: (r) => el('b', {}, r.cross.toFixed(3)) },
-          { h: '+10% price →', key: 'eff', num: 1, sortv: (r) => Math.abs(r.cross), f: (r) => el('b', { class: r.cross < 0 ? 'down' : 'up' }, `${fmt.pct(r.cross * 10, 1)} units`) },
+          { h: 'Reliability score', key: 'score2', num: 1, sortv: (r) => r.score == null ? -1 : r.score, f: (r) => r.score == null ? pill('Family value', '') : scorePill(r.score) },
           { h: 'Measured', key: 'raw', num: 1, f: (r) => r.raw == null ? 'not measured' : `${r.raw.toFixed(2)} ± ${r.se.toFixed(2)}` },
           { h: 't', key: 't', num: 1, sortv: (r) => r.t == null ? -1 : Math.abs(r.t), f: (r) => r.t == null ? '–' : fmt.n(r.t, 1) },
           { h: 'False-link risk', key: 'q', num: 1, f: (r) => dash(r, () => r.q < 0.001 ? '<0.1%' : fmt.pct(r.q * 100, 1, false)) },
@@ -1753,9 +1767,13 @@ V.cross = () => {
     }
     draw();
     out.replaceChildren(kp, el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Cross elasticity and score'),
-      el('p', { class: 'sub' }, 'When one article’s price moves, another article’s units move. Substitute (green): the other picks up the sales. Complement (red): both go the same way, as bread and butter. Click a row to open the article.'))), body), funnel);
+      el('p', { class: 'sub' }, 'When one article’s price moves, another article’s sales move. Click a row to open the article.'))), body), funnel);
   });
-  return [head('KVI & stores', 'Cross elasticity', 'How a price change on one article moves the sales of others: inside the same family (like articles) and between different families (bread and butter), each with its reliability score.'), out];
+  return [head('Insights', 'Cross elasticity', 'How a price change on one article moves the sales of others: inside the same family (like articles) and between different families (bread and butter), each with a simple strength score and how sure we are.'),
+    el('div', { class: 'explain sens-explain' }, el('b', {}, 'How to read it. '), el('b', {}, 'Shoppers switch'), ': when one article gets dearer, shoppers buy the other instead (e.g. two rice brands). ',
+      el('b', {}, 'Bought together'), ': when one gets dearer, both sell less (e.g. bread and butter). ', el('b', {}, 'Link strength 0-100'), ' = how much the other article’s sales move on a 10% price rise: ',
+      el('b', {}, '0-19 Very weak'), ' (under 1%), ', el('b', {}, '20-39 Weak'), ', ', el('b', {}, '40-59 Moderate'), ', ', el('b', {}, '60-79 Strong'), ', ', el('b', {}, '80-100 Very strong'), ' (over 6%). ',
+      el('b', {}, 'How sure'), ': Very sure, Fairly sure or Not so sure, from the statistical checks. The technical values stay under “For analysts”.'), out];
 };
 
 V.classes = () => {

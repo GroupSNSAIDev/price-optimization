@@ -528,3 +528,11 @@ table.t td .pill { font-size: 11px; }
 .sens-z.s1 { background: var(--s1); } .sens-z.s2 { background: var(--s2); } .sens-z.s3 { background: var(--s3); } .sens-z.s4 { background: var(--s4); } .sens-z.s5 { background: var(--s5); }
 .sens-meter em { position: absolute; top: -6px; bottom: -6px; width: 4px; translate: -50% 0; border-radius: 3px; background: var(--ink); box-shadow: 0 0 0 2px #fff; }
 .sens-scale { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
+
+/* link strength (one-hue scale: stronger = deeper) */
+.sens-pill.l1 { background: #F0F2EE; color: #6A6F66; } .sens-pill.l1 b { background: #A9B2A2; }
+.sens-pill.l2 { background: #E9F3E1; color: #4F7A2E; } .sens-pill.l2 b { background: #8DBF63; }
+.sens-pill.l3 { background: #E0EFD4; color: #3F6F1C; } .sens-pill.l3 b { background: #5F9824; }
+.sens-pill.l4 { background: #D5E9C4; color: #2F5E14; } .sens-pill.l4 b { background: #3F7A1C; }
+.sens-pill.l5 { background: #C9E1B4; color: #1F4510; } .sens-pill.l5 b { background: #1F4F10; }
+.sens-mini.l1 i { background: #A9B2A2; } .sens-mini.l2 i { background: #8DBF63; } .sens-mini.l3 i { background: #5F9824; } .sens-mini.l4 i { background: #3F7A1C; } .sens-mini.l5 i { background: #1F4F10; }
