@@ -48,6 +48,7 @@ const ICON = {
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
   box: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
   flask: '<path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/><path d="M7 15h10"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
   grid: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="7" r="3.5"/><circle cx="8" cy="17" r="4"/><circle cx="18" cy="18" r="2"/>',
   coin: '<circle cx="12" cy="12" r="9"/><path d="M15 9.5c-.5-1-1.6-1.5-3-1.5-1.7 0-3 .8-3 2s1.3 1.7 3 2 3 .8 3 2-1.3 2-3 2c-1.4 0-2.6-.6-3-1.6M12 6v2M12 16v2"/>',
   curve: '<path d="M3 3v18h18"/><path d="M6 6c3 0 5 2 7 6s4 6 7 6"/>',
@@ -67,21 +68,49 @@ const isSoph = (s) => isImp(s) && s.suom === 'KG';                            //
 const inSet = (s, k = SETK) => k === 'all' || (k === 'kvi' && s.role === 'KVI') || (k === 'power' && s.role === 'Fast mover') || (k === 'soph' && isSoph(s))
   || (k === 'import' && isImp(s) && !isSoph(s) && s.role !== 'KVI' && s.role !== 'Fast mover') || (k === 'local' && !isImp(s));   // Import: the other imports (no KVI, Power SKU, SOPH)
 const inSetCode = (code) => { if (SETK === 'all') return true; const s = BY_CODE.get(code); return !!s && inSet(s); };
+const SET_INFO = { all: ['overview', 'Every active article'], kvi: ['tag', 'Watched against competitors'], power: ['activity', 'Fast movers that bring shoppers in'],
+  soph: ['box', 'Imported, sold by weight (KG)'], import: ['layers', 'Priced by store class'], local: ['flag', 'Sourced in Angola'] };
 function setPicker() {
   SKUS = ALL_SKUS.filter((s) => inSet(s));
   const sub = $('.brand-sub');
-  const sel = el('select', { class: 'brand-sel', id: 'set-pick', 'aria-label': 'Articles shown in the studio', onchange: (e) => {
-    SETK = e.target.value; try { localStorage.setItem('fps-set', JSON.stringify(SETK)); } catch (x) { /* storage blocked */ }
+  const count = (k) => fmt.n(ALL_SKUS.filter((s) => inSet(s, k)).length);
+  const label = (k) => (SETS.find(([x]) => x === k) || SETS[0])[1];
+  const btn = el('button', { class: 'setp-btn', type: 'button', id: 'set-pick', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-label': 'Articles shown in the studio' },
+    el('span', { class: 'setp-ic' }, svgIcon(SET_INFO[SETK][0])),
+    el('span', { class: 'setp-txt' }, el('span', { class: 'setp-k' }, 'Article set'), el('span', { class: 'setp-v' }, label(SETK))),
+    el('span', { class: 'setp-n' }, count(SETK)), el('span', { class: 'setp-chev', 'aria-hidden': 'true' }));
+  let act = SETS.findIndex(([k]) => k === SETK);
+  const opts = SETS.map(([k, lab], i) => el('button', { type: 'button', role: 'option', class: 'setp-opt' + (k === SETK ? ' cur' : ''), 'aria-selected': String(k === SETK),
+    onmouseenter: () => mark(i), onclick: () => choose(k) },
+    el('span', { class: 'setp-ic' }, svgIcon(SET_INFO[k][0])),
+    el('span', { class: 'setp-txt' }, el('span', { class: 'setp-v' }, lab), el('span', { class: 'setp-d' }, SET_INFO[k][1])),
+    el('span', { class: 'setp-n' }, count(k)), el('span', { class: 'setp-check', 'aria-hidden': 'true' })));
+  const menu = el('div', { class: 'setp-menu', role: 'listbox', hidden: true }, el('div', { class: 'setp-head' }, 'Show the studio for'), ...opts);
+  const wrap = el('div', { class: 'setp' }, btn, menu);
+  function mark(i) { act = i; opts.forEach((o, j) => o.classList.toggle('act', j === i)); }
+  function place() { const r = btn.getBoundingClientRect(); Object.assign(menu.style, { left: r.left + 'px', top: (r.bottom + 8) + 'px', width: Math.max(r.width, 340) + 'px' }); }
+  function openM() { place(); window.addEventListener('resize', closeM, { once: true }); const sd = $('.side'); if (sd) sd.addEventListener('scroll', closeM, { once: true }); menu.hidden = false; wrap.classList.add('open'); btn.setAttribute('aria-expanded', 'true'); mark(SETS.findIndex(([k]) => k === SETK)); document.addEventListener('mousedown', outside); }
+  function closeM() { menu.hidden = true; wrap.classList.remove('open'); btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('mousedown', outside); }
+  function outside(e) { if (!wrap.contains(e.target)) closeM(); }
+  function choose(k) {
+    closeM(); if (k === SETK) return;
+    SETK = k; try { localStorage.setItem('fps-set', JSON.stringify(SETK)); } catch (x) { /* storage blocked */ }
     SKUS = ALL_SKUS.filter((s) => inSet(s));
     if (SEL.code && !SKUS.some((x) => x.code === SEL.code)) Object.assign(SEL, { group: '', sub: '', sd: '', code: null });
-    buildNav(); render(); } },
-    SETS.map(([k, label]) => el('option', { value: k, selected: k === SETK || null }, `${label} (${fmt.n(ALL_SKUS.filter((s) => inSet(s, k)).length)})`)));
-  sub.replaceChildren(sel);
+    setPicker(); buildNav(); render();
+  }
+  btn.addEventListener('click', () => (menu.hidden ? openM() : closeM()));
+  wrap.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { closeM(); btn.focus(); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (menu.hidden) openM(); else mark((act + (e.key === 'ArrowDown' ? 1 : SETS.length - 1)) % SETS.length); }
+    else if (e.key === 'Enter' && !menu.hidden && e.target === btn) { e.preventDefault(); choose(SETS[act][0]); }
+  });
+  sub.replaceChildren(wrap);
 }
 const PAGES = [
   ['Pricing', [['today', 'Today’s price', 'coin'], ['competitors', 'Competitor prices', 'tag'], ['elasticity', 'Price elasticity', 'curve'], ['forecast', 'Forecast & target', 'upload'],
     ['prices', 'Recommended price', 'tag'], ['simulator', 'Simulator', 'sliders'], ['final', 'Final price', 'layers']]],
-  ['KVI & stores', [['kvi', 'KVI competitors', 'grid'], ['classes', 'Store class prices', 'layers']]],
+  ['KVI & stores', [['kvi', 'KVI competitors', 'grid'], ['classes', 'Store class prices', 'layers'], ['cross', 'Cross elasticity', 'link']]],
   ['Control', [['monitoring', 'Monitoring', 'activity'], ['stockouts', 'Stock health', 'box']]],
 ];
 const TITLES = Object.fromEntries(PAGES.flatMap(([, ps]) => ps.map(([id, t]) => [id, t])));
@@ -204,6 +233,8 @@ function simScaled(s, d, f) {
 let CROSS;
 function loadCross() { return CROSS !== undefined ? Promise.resolve(CROSS) : getJSON('data/cross_links.json').then((j) => { CROSS = j; return j; }).catch(() => { CROSS = null; return null; }); }
 const crossOf = (code) => (CROSS && CROSS.links[code]) || { out: [], in: [] };
+const scoreBand = (v) => v == null ? '' : v >= 70 ? 'High' : v >= 50 ? 'Medium' : 'Low';
+const scorePill = (v) => v == null ? '–' : el('span', { class: 'pill ' + ({ High: 'ok', Medium: '', Low: 'warn' }[scoreBand(v)]), title: 'Reliability score 0-100' }, `${v} · ${scoreBand(v)}`);
 const linkType = (c) => c < 0 ? pill('Complement', 'bad') : pill('Substitute', 'ok');
 /* knock-on of a price change d (fraction) on this article's linked articles: units and gross profit there, over the period share f(code) */
 function knockOn(s, d, f = () => 1) {
@@ -218,14 +249,15 @@ function linkedCard(s, { compact = false } = {}) {
     if (!j) return;
     const L = crossOf(s.code);
     const nm = (code) => (j.names && j.names[code]) || [code, '', ''];
-    const row = (code, c, se, q, st, dir) => { const b = BY_CODE.get(code); return { code, b, name: b ? b.name : nm(code)[0], grp: b ? '' : `${nm(code)[1]} › ${nm(code)[2]} · ${code} · not in this studio's article list`, c, se, q, st, dir }; };
+    const row = (code, c, se, q, st, score, dir) => { const b = BY_CODE.get(code); return { code, b, name: b ? b.name : nm(code)[0], grp: b ? '' : `${nm(code)[1]} › ${nm(code)[2]} · ${code} · not in this studio's article list`, c, se, q, st, score, dir }; };
     const out = L.out.map((x) => row(...x, 'out')), inn = L.in.map((x) => row(...x, 'in'));
     const eff = (c) => `${fmt.pct(c * 10, 1)} units`;
     const tbl = (rows, head) => dataTable({ rows, sort: { k: 'abs', dir: -1 }, unit: 'links', onRow: (r) => r.b && openSku(r.code), cols: [
       { h: head, key: 'name', f: (r) => r.b ? artCell(r.b) : el('div', { class: 'art' }, el('div', { class: 'name' }, r.name), el('div', { class: 'path' }, r.grp)) }, { h: 'Link', key: 'c', f: (r) => linkType(r.c) },
       { h: '+10% price →', key: 'abs', num: 1, sortv: (r) => Math.abs(r.c), f: (r) => el('b', { class: r.c < 0 ? 'down' : 'up' }, eff(r.c)) },
       { h: 'Cross elasticity', key: 'c2', num: 1, sortv: (r) => r.c, f: (r) => `${r.c.toFixed(3)} ± ${r.se.toFixed(3)}` },
-      { h: 'False-link risk', key: 'q', num: 1, f: (r) => r.q < 0.001 ? '<0.1%' : fmt.pct(r.q * 100, 1, false) }] });
+      { h: 'False-link risk', key: 'q', num: 1, f: (r) => r.q < 0.001 ? '<0.1%' : fmt.pct(r.q * 100, 1, false) },
+      { h: 'Score', key: 'score', num: 1, f: (r) => scorePill(r.score) }] });
     const note = `Measured between different families (e.g. bread and butter) from weekly store sales, ${fmt.n(j.summary['Directed pairs screened (A price -> B units)'])} pairs of the top ${fmt.n(j.summary['Candidate articles (top revenue, ACTIVE)'])} articles tested. Store and week effects are taken out, so only differences between stores in the same week count. A link is kept only if it passes a 5% false-discovery check, a placebo check (a future price must not explain today's sales), has the same sign in both halves of the period, is smaller than the article's own price effect, and (substitutes) is in the same main group. Complement = both move together (this dearer → the other sells less); substitute = the other picks up the sales. From weekly sales, not till receipts.`;
     const kids = [];
     if (!out.length && !inn.length) kids.push(el('p', { class: 'note' }, `No proven link with an article from another family. Only the top ${fmt.n(j.summary['Candidate articles (top revenue, ACTIVE)'])} articles by revenue are tested.`));
@@ -423,15 +455,16 @@ function combo({ opts, value, all, onPick, label }) {
   const cur = () => (items.find(([v]) => v === String(value ?? '')) || items[0])[1];
   const inp = el('input', { class: 'sel combo-in', type: 'text', value: cur(), autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'false', 'aria-label': label || all });
   const list = el('div', { class: 'combo-list', role: 'listbox', hidden: true });
-  const wrap = el('div', { class: 'combo' }, inp, list);
+  const wrap = el('div', { class: 'combo' + (value ? ' on' : '') }, inp, list);
   let shown = [], act = 0, open = false;
   const MAX = 400;
   function draw(q) {
     const words = (q || '').toLowerCase().split(/\s+/).filter(Boolean);
     shown = words.length ? items.filter(([v, txt]) => { const h = (txt + ' ' + v).toLowerCase(); return words.every((w) => h.includes(w)); }) : items;
     act = Math.max(0, Math.min(act, shown.length - 1));
-    list.replaceChildren(...(shown.length ? shown.slice(0, MAX).map(([v, txt], i) => el('div', { class: 'combo-opt' + (i === act ? ' act' : '') + (v === String(value ?? '') ? ' cur' : ''), role: 'option',
-      onmousedown: (e) => { e.preventDefault(); pick(v); } }, txt)) : [el('div', { class: 'combo-none' }, 'No match')]),
+    list.replaceChildren(el('div', { class: 'combo-head' }, words.length ? `${fmt.n(shown.length)} match${shown.length === 1 ? '' : 'es'}` : `${fmt.n(items.length - 1)} to choose from · type to search`),
+      ...(shown.length ? shown.slice(0, MAX).map(([v, txt], i) => el('div', { class: 'combo-opt' + (i === act ? ' act' : '') + (v === String(value ?? '') ? ' cur' : '') + (v === '' ? ' all' : ''), role: 'option', 'aria-selected': String(v === String(value ?? '')),
+      onmousedown: (e) => { e.preventDefault(); pick(v); } }, el('span', { class: 'combo-t' }, txt), el('span', { class: 'combo-check', 'aria-hidden': 'true' }))) : [el('div', { class: 'combo-none' }, 'No match')]),
       ...(shown.length > MAX ? [el('div', { class: 'combo-none' }, `${fmt.n(shown.length - MAX)} more: type to narrow`)] : []));
   }
   function show() { if (open) return; open = true; list.hidden = false; inp.setAttribute('aria-expanded', 'true'); act = Math.max(0, items.findIndex(([v]) => v === String(value ?? ''))); draw(''); inp.select();
@@ -1602,6 +1635,74 @@ function monForecast() {
 let CP;
 function loadCP() { return CP !== undefined ? Promise.resolve(CP) : getJSON('data/class_prices.json').then((j) => { CP = j; j.items = j.rows.map((r) => Object.fromEntries(j.columns.map((c, i) => [c, r[i]]))); j.items.forEach((r) => { r.Code = String(r.Code); }); return j; }).catch(() => { CP = null; return null; }); }
 const CPV = Object.assign({ only: 'all', q: '' }, store.get('cpview', {}), { only: 'all' });
+// ---------------------------------------------------------------- Cross elasticity (all links, both kinds)
+const CXV = Object.assign({ kind: '', type: '', band: '', q: '' }, store.get('cxview', {}));
+V.cross = () => {
+  const out = el('div', { style: 'display:grid;gap:18px;min-width:0' }, el('div', { class: 'loading' }, 'Loading the cross elasticity…'));
+  loadCross().then((j) => {
+    if (!j || !j.all) { out.replaceChildren(el('div', { class: 'banner warn' }, 'No cross elasticity data. Run scripts/allsku_cross_family.py.')); return; }
+    const S = j.summary, save = () => store.set('cxview', CXV);
+    const nm = (code) => { const b = BY_CODE.get(code); return b ? [b.name, b.group, b.sub] : (j.names[code] || [code, '', '']); };
+    // different families: measured pair by pair (A's price -> B's units)
+    const diff = j.all.map((r) => Object.fromEntries(j.all_cols.map((c, i) => [c, r[i]]))).map((r) => ({ ...r, kind: 'diff', dn: nm(r.driver), tn: nm(r.target), dcode: r.driver, tcode: r.target }));
+    // same family: measured per article against the other members of its family (only real switching, cross > 0)
+    const fams = j.families.map((r) => Object.fromEntries(j.fam_cols.map((c, i) => [c, r[i]])));
+    const same = fams.filter((f) => f.cross > 0).map((f) => {
+      const fn = f.family.split(' | ')[1] || f.family, sc = f.measured ? f.score : null;
+      return { kind: 'same', type: 'Substitute', cross: f.cross, raw: f.raw, se: f.se, t: f.measured && f.se ? f.raw / f.se : null, score: sc, band: scoreBand(sc), measured: f.measured,
+        dn: [`Other ${fn} articles`, f.group, `${f.sub} · ${f.size - 1} other${f.size > 2 ? 's' : ''} in the family`], tn: BY_CODE.has(f.code) ? nm(f.code) : [f.name, f.group, f.sub], dcode: '', tcode: f.code, family: fn, famKey: f.family };
+    });
+    const all = diff.concat(same);
+    const cnt = (rs) => `${fmt.n(rs.filter((r) => r.band === 'High').length)} High · ${fmt.n(rs.filter((r) => r.band === 'Medium').length)} Medium · ${fmt.n(rs.filter((r) => r.band === 'Low').length)} Low`;
+    const kp = el('div', { class: 'kpis' },
+      kpi('Same family links', fmt.n(same.length), `${cnt(same)} · ${fmt.n(new Set(same.map((r) => r.famKey)).size)} families`, 'up'),
+      kpi('Different family links', fmt.n(diff.length), cnt(diff)),
+      kpi('Complements', fmt.n(diff.filter((r) => r.type === 'Complement').length), 'both sell less when one gets dearer (different families)', 'down'),
+      kpi('Substitutes', fmt.n(all.filter((r) => r.type === 'Substitute').length), 'the other picks up the sales', 'up'),
+      kpi('Pairs tested, different families', fmt.n(S['Directed pairs screened (A price -> B units)']), `top ${fmt.n(S['Candidate articles (top revenue, ACTIVE)'])} articles by revenue`));
+    const funnel = card('How the different-family links were found', 'Every pair must pass all the checks; how many pairs are left after each one',
+      barList([['Pairs tested', 'Pairs with an estimate'], ['Significant (p < 5%)', 'Significant at p<5% (before FDR)'], ['False-discovery check 5%', 'Pass FDR 5% (Benjamini-Hochberg)'],
+        ['Placebo: price 8 weeks ahead explains nothing', '... and pass the placebo (price 8 weeks ahead)'], ['Same sign in both halves of the period', '... and same sign in both halves of the period'],
+        ['Smaller than the article’s own price effect', "... and smaller than the article's own price effect"], ['Substitutes in the same main group = links', '... and substitutes only in the same MainGroup = LINKS']]
+        .map(([label, k]) => ({ label, value: S[k], text: fmt.n(S[k]) }))),
+      el('p', { class: 'note' }, 'Weekly sales by store, with store and week effects taken out: only differences between stores in the same week count, so chain-wide inflation, repricing waves and seasons drop out. From weekly sales, not till receipts: a link means the sales respond to the other article’s price, not that they share a basket.'));
+    const body = el('div', { style: 'display:grid;gap:12px;min-width:0' });
+    const artC = (name, grp, sub2, code) => el('div', { class: 'art' }, el('div', { class: 'name' }, name), el('div', { class: 'path' }, [grp, sub2, code].filter(Boolean).join(' › ')));
+    const dash = (r, f) => r.kind === 'same' ? '–' : f();
+    function draw() {
+      const q = (CXV.q || '').toLowerCase();
+      const search = el('input', { class: 'inp', type: 'search', placeholder: 'Search an article, code or family', value: CXV.q, style: 'min-width:260px', oninput: (e) => { CXV.q = e.target.value; save(); clearTimeout(search.t); search.t = setTimeout(() => { draw(); const s2 = body.querySelector('input[type=search]'); s2.focus(); s2.setSelectionRange(s2.value.length, s2.value.length); }, 250); } });
+      const rs = all.filter((r) => (!CXV.kind || r.kind === CXV.kind) && (!CXV.type || r.type === CXV.type) && (!CXV.band || r.band === CXV.band)
+        && (!q || [r.dcode, r.tcode, r.dn[0], r.tn[0], r.family || ''].some((x) => String(x).toLowerCase().includes(q))));
+      const chip = (key, val, label) => el('button', { class: 'chip', 'aria-pressed': String(CXV[key] === val), onclick: () => { CXV[key] = val; save(); draw(); } }, label);
+      body.replaceChildren(el('div', { class: 'toolbar', style: 'flex-wrap:wrap;gap:8px' }, search,
+          el('div', { class: 'chips' }, chip('kind', '', 'Both'), chip('kind', 'same', `Same family (${same.length})`), chip('kind', 'diff', `Different family (${diff.length})`)),
+          el('div', { class: 'chips' }, chip('type', '', 'All'), chip('type', 'Complement', 'Complements'), chip('type', 'Substitute', 'Substitutes')),
+          el('div', { class: 'chips' }, chip('band', '', 'Any score'), chip('band', 'High', 'High'), chip('band', 'Medium', 'Medium'), chip('band', 'Low', 'Low'))),
+        dataTable({ rows: rs, sort: { k: 'score', dir: -1 }, unit: 'links', onRow: (r) => BY_CODE.has(r.tcode) ? openSku(r.tcode) : BY_CODE.has(r.dcode) && openSku(r.dcode), cols: [
+          { h: 'Family', key: 'kind', f: (r) => r.kind === 'same' ? pill('Same family', 'ok') : pill('Different family', '') },
+          { h: 'Price moves on', key: 'dn', sortv: (r) => r.dn[0], f: (r) => artC(r.dn[0], r.dn[1], r.dn[2], r.dcode) },
+          { h: 'Article affected', key: 'tn', sortv: (r) => r.tn[0], f: (r) => artC(r.tn[0], r.tn[1], r.tn[2], r.tcode) },
+          { h: 'Link', key: 'type', f: (r) => linkType(r.cross) },
+          { h: 'Score', key: 'score', num: 1, sortv: (r) => r.score == null ? -1 : r.score, f: (r) => r.score == null ? pill('Family value', '') : scorePill(r.score) },
+          { h: 'Cross elasticity', key: 'cross', num: 1, f: (r) => el('b', {}, r.cross.toFixed(3)) },
+          { h: '+10% price →', key: 'eff', num: 1, sortv: (r) => Math.abs(r.cross), f: (r) => el('b', { class: r.cross < 0 ? 'down' : 'up' }, `${fmt.pct(r.cross * 10, 1)} units`) },
+          { h: 'Measured', key: 'raw', num: 1, f: (r) => r.raw == null ? 'not measured' : `${r.raw.toFixed(2)} ± ${r.se.toFixed(2)}` },
+          { h: 't', key: 't', num: 1, sortv: (r) => r.t == null ? -1 : Math.abs(r.t), f: (r) => r.t == null ? '–' : fmt.n(r.t, 1) },
+          { h: 'False-link risk', key: 'q', num: 1, f: (r) => dash(r, () => r.q < 0.001 ? '<0.1%' : fmt.pct(r.q * 100, 1, false)) },
+          { h: 'Placebo t', key: 'lead_t', num: 1, sortv: (r) => r.lead_t == null ? -1 : Math.abs(r.lead_t), f: (r) => dash(r, () => fmt.n(r.lead_t, 2)) },
+          { h: '1st / 2nd half', key: 'h1', num: 1, f: (r) => dash(r, () => `${fmt.n(r.h1, 2)} / ${fmt.n(r.h2, 2)}`) },
+          { h: 'Stores', key: 'stores', num: 1, f: (r) => dash(r, () => fmt.n(r.stores)) }] }),
+        el('p', { class: 'note' }, 'Same family = like articles (same sub group and short description, e.g. rice brands): measured for each article against the other members of its family together, so the row reads “the others get 10% dearer → this article sells X% more”; only real switching (value above 0) is listed. Shown after pooling toward the family mean, never above 60% of the article’s own price effect. Score 0-100: evidence strength (60) + how much of the value comes from the article’s own data (40); “Family value” = too little own data, the family’s value is used.'),
+        el('p', { class: 'note' }, 'Different family = pair by pair (A’s price → B’s units). Cross elasticity = the measured value pulled toward 0 by how sure it is (empirical Bayes), capped at ±0.5. False-link risk = Benjamini-Hochberg q value. Placebo t = the effect of the price 8 weeks ahead (should be near 0). Score 0-100 = evidence strength (35) + false-link risk (20) + placebo (15) + same size in both halves (15) + stores seen (15). High ≥ 70, Medium 50-69, Low < 50. Some High links between unrelated articles (e.g. gin → eggs) pass the statistics but should be confirmed by the business.'));
+    }
+    draw();
+    out.replaceChildren(kp, el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Cross elasticity and score'),
+      el('p', { class: 'sub' }, 'When one article’s price moves, another article’s units move. Substitute (green): the other picks up the sales. Complement (red): both go the same way, as bread and butter. Click a row to open the article.'))), body), funnel);
+  });
+  return [head('KVI & stores', 'Cross elasticity', 'How a price change on one article moves the sales of others: inside the same family (like articles) and between different families (bread and butter), each with its reliability score.'), out];
+};
+
 V.classes = () => {
   if (CP === undefined) { loadCP().then(() => render()); return [head('Imported articles', 'Store class prices', 'Loading…')]; }
   const H = head('Imported articles', 'Store class prices', 'Price sets by store class for the other imported articles (not KVIs, Power SKUs or SOPH, which keep one base price in every store): class C and P stores keep the plan’s price (the base); class A and class B stores get their own price, set by the model from how each class’s customers react to price.');

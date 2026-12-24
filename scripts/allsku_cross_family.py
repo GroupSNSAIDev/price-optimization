@@ -193,18 +193,38 @@ def finish(r, sc, n_cand):
                   round(float(np.sqrt(tau2)), 3)]})
     cols = ["Driver", "Driver_Name", "Driver_MainGroup", "Driver_SubGroup", "Target", "Target_Name", "Target_MainGroup", "Target_SubGroup",
             "Type", "Cross", "Cross_Raw", "Cross_SE", "t", "q", "Lead_t", "H1", "H2", "Own_Elasticity_B", "Corr", "Rows", "Stores"]
+    # reliability score 0-100 per link: evidence strength, false-link risk, placebo, stability over the two halves, store coverage
+    L["Score"] = (35 * (L.t.abs() / 6).clip(upper=1) + 20 * (1 - (L.q / FDR).clip(upper=1)) + 15 * (1 - (L.Lead_t.abs() / 1.96).clip(upper=1))
+                  + 15 * (np.minimum(L.H1.abs(), L.H2.abs()) / np.maximum(L.H1.abs(), L.H2.abs())).fillna(0) + 15 * (L.Stores / 60).clip(upper=1)).round(0)
+    L["Score_Band"] = np.where(L.Score >= 70, "High", np.where(L.Score >= 50, "Medium", "Low"))
+    r.loc[L.index, "Score"], r.loc[L.index, "Score_Band"] = L.Score, L.Score_Band
+    r.to_parquet(CL / "cross_links.parquet", index=False)
     with pd.ExcelWriter(OUT / "cross_links.xlsx") as xw:
         summ.to_excel(xw, sheet_name="Summary", index=False)
-        L.sort_values("Cross")[cols].round(4).to_excel(xw, sheet_name="Links", index=False)
+        L.sort_values("Score", ascending=False)[cols + ["Score", "Score_Band"]].round(4).to_excel(xw, sheet_name="Links", index=False)
         r[cols + ["Pass_FDR", "Pass_Placebo", "Pass_Stable", "Pass_Size", "Pass_Sense"]].round(4).to_excel(xw, sheet_name="All pairs tested", index=False)
 
-    # studio: per article, the links where it is the driver ("out") and where it is affected ("in")
+    # like articles (D10, allsku_cross.py): cross elasticity inside each family, with its own score (evidence + own-data weight)
+    fx = pd.read_parquet(CL / "cross_elasticity.parquet").assign(Code=lambda x: x.Code.astype(str))
+    # signed t: between like articles only a positive value (switching) makes sense; a negative one is set to 0 in D10 and gets no evidence credit
+    ft = (fx.Cross_Raw / fx.Cross_SE.clip(lower=SE_FLOOR)).clip(lower=0)
+    fx["Score"] = (60 * (ft / 4).clip(upper=1) + 40 * fx.Cross_Own_Weight.fillna(0)).where(fx.Measured_Cross & (fx.Cross > 0), 0).round(0)
+    fam_rows = [[x.Code, str(x.Name), str(x.MainGroup), str(x.SubGroup), str(x.Family), int(x.Family_Size),
+                 None if pd.isna(x.Cross) else round(float(x.Cross), 4), None if pd.isna(x.Cross_Raw) else round(float(x.Cross_Raw), 4),
+                 None if pd.isna(x.Cross_SE) else round(float(x.Cross_SE), 4), int(x.Score), bool(x.Measured_Cross)] for x in fx.itertuples()]
+
+    # studio: per article, the links where it is the driver ("out") and where it is affected ("in"); all links with their checks
     js = {}
     for x in L.itertuples():
-        row = [round(float(x.Cross), 4), round(float(x.Cross_SE * x.Shrink_Weight), 4), round(float(x.q), 5), int(x.Stores)]
+        row = [round(float(x.Cross), 4), round(float(x.Cross_SE * x.Shrink_Weight), 4), round(float(x.q), 5), int(x.Stores), int(x.Score)]
         js.setdefault(x.Driver, {"out": [], "in": []})["out"].append([x.Target] + row)
         js.setdefault(x.Target, {"out": [], "in": []})["in"].append([x.Driver] + row)
-    STUDIO.joinpath("cross_links.json").write_text(json.dumps({"cols": ["code", "cross", "se", "q", "stores"], "links": js,
+    f = lambda v, d=4: None if pd.isna(v) else round(float(v), d)
+    allrows = [[x.Driver, x.Target, x.Type, f(x.Cross), f(x.Cross_Raw), f(x.Cross_SE), f(x.t, 2), f(x.q, 5), f(x.Lead_t, 2), f(x.H1, 3), f(x.H2, 3),
+                int(x.Stores), int(x.Score), x.Score_Band] for x in L.itertuples()]
+    STUDIO.joinpath("cross_links.json").write_text(json.dumps({"cols": ["code", "cross", "se", "q", "stores", "score"], "links": js,
+        "all_cols": ["driver", "target", "type", "cross", "raw", "se", "t", "q", "lead_t", "h1", "h2", "stores", "score", "band"], "all": allrows,
+        "fam_cols": ["code", "name", "group", "sub", "family", "size", "cross", "raw", "se", "score", "measured"], "families": fam_rows,
         "names": {c: [str(sc.at[c, "Name"]), str(sc.at[c, "MainGroup"]), str(sc.at[c, "SubGroup"])] for c in js if c in sc.index},
         "summary": dict(zip(summ.Item, [None if v is None else (float(v) if isinstance(v, float) else int(v)) for v in summ.Value]))},
         separators=(",", ":")), encoding="utf-8")
