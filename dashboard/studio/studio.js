@@ -1703,7 +1703,7 @@ let CP;
 function loadCP() { return CP !== undefined ? Promise.resolve(CP) : getJSON('data/class_prices.json').then((j) => { CP = j; j.items = j.rows.map((r) => Object.fromEntries(j.columns.map((c, i) => [c, r[i]]))); j.items.forEach((r) => { r.Code = String(r.Code); }); return j; }).catch(() => { CP = null; return null; }); }
 const CPV = Object.assign({ only: 'all', q: '' }, store.get('cpview', {}), { only: 'all' });
 // ---------------------------------------------------------------- Cross elasticity (all links, both kinds)
-const CXV = Object.assign({ kind: '', type: '', band: '', q: '' }, store.get('cxview', {}));
+const CXV = Object.assign({ kind: '', q: '' }, store.get('cxview', {}), { type: '', band: '' });   // link-type and how-sure filters removed: the columns show them
 V.cross = () => {
   const out = el('div', { style: 'display:grid;gap:18px;min-width:0' }, el('div', { class: 'loading' }, 'Loading the cross elasticity…'));
   loadCross().then((j) => {
@@ -1743,9 +1743,7 @@ V.cross = () => {
         && (!q || [r.dcode, r.tcode, r.dn[0], r.tn[0], r.family || ''].some((x) => String(x).toLowerCase().includes(q))));
       const chip = (key, val, label) => el('button', { class: 'chip', 'aria-pressed': String(CXV[key] === val), onclick: () => { CXV[key] = val; save(); draw(); } }, label);
       body.replaceChildren(el('div', { class: 'toolbar', style: 'flex-wrap:wrap;gap:8px' }, search,
-          el('div', { class: 'chips' }, chip('kind', '', 'Both'), chip('kind', 'same', `Same family (${same.length})`), chip('kind', 'diff', `Different family (${diff.length})`)),
-          el('div', { class: 'chips' }, chip('type', '', 'All'), chip('type', 'Complement', 'Bought together'), chip('type', 'Substitute', 'Shoppers switch')),
-          el('div', { class: 'chips' }, chip('band', '', 'Any'), chip('band', 'High', 'Very sure'), chip('band', 'Medium', 'Fairly sure'), chip('band', 'Low', 'Not so sure'))),
+          el('div', { class: 'chips' }, chip('kind', '', 'Both'), chip('kind', 'same', `Same family (${same.length})`), chip('kind', 'diff', `Different family (${diff.length})`))),
         dataTable({ rows: rs, sort: { k: 'score', dir: -1 }, unit: 'links', groups: [['The link', 3, 0], ['For everyone', 4, 1], ['For analysts', 8, 2]], onRow: (r) => BY_CODE.has(r.tcode) ? openSku(r.tcode) : BY_CODE.has(r.dcode) && openSku(r.dcode), cols: [
           { h: 'Family', key: 'kind', f: (r) => r.kind === 'same' ? pill('Same family', 'ok') : pill('Different family', '') },
           { h: 'Price moves on', key: 'dn', sortv: (r) => r.dn[0], f: (r) => artC(r.dn[0], r.dn[1], r.dn[2], r.dcode) },
