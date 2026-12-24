@@ -450,7 +450,7 @@ const store = { get(k, d) { try { const v = localStorage.getItem('fps-' + k); re
 const SEL = store.get('sel', { group: '', sub: '', sd: '', code: '' });
 const inSel = (s, st = SEL) => (!st.group || s.group === st.group) && (!st.sub || s.sub === st.sub) && (!st.sd || s.sd === st.sd);
 /* searchable dropdown: click to see the whole list, or type to narrow it (any part of the name or code); Enter or click picks */
-function combo({ opts, value, all, onPick, label }) {
+function combo({ opts, value, all, onPick, label, empty }) {
   const items = [['', all], ...opts.map((o) => (Array.isArray(o) ? [String(o[0]), String(o[1])] : [String(o), String(o)]))];
   const cur = () => (items.find(([v]) => v === String(value ?? '')) || items[0])[1];
   const inp = el('input', { class: 'sel combo-in', type: 'text', value: cur(), autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'false', 'aria-label': label || all });
@@ -462,7 +462,7 @@ function combo({ opts, value, all, onPick, label }) {
     const words = (q || '').toLowerCase().split(/\s+/).filter(Boolean);
     shown = words.length ? items.filter(([v, txt]) => { const h = (txt + ' ' + v).toLowerCase(); return words.every((w) => h.includes(w)); }) : items;
     act = Math.max(0, Math.min(act, shown.length - 1));
-    list.replaceChildren(el('div', { class: 'combo-head' }, words.length ? `${fmt.n(shown.length)} match${shown.length === 1 ? '' : 'es'}` : `${fmt.n(items.length - 1)} to choose from · type to search`),
+    list.replaceChildren(el('div', { class: 'combo-head' }, items.length < 2 && empty ? empty : words.length ? `${fmt.n(shown.length)} match${shown.length === 1 ? '' : 'es'}` : `${fmt.n(items.length - 1)} to choose from · type to search`),
       ...(shown.length ? shown.slice(0, MAX).map(([v, txt], i) => el('div', { class: 'combo-opt' + (i === act ? ' act' : '') + (v === String(value ?? '') ? ' cur' : '') + (v === '' ? ' all' : ''), role: 'option', 'aria-selected': String(v === String(value ?? '')),
       onmousedown: (e) => { e.preventDefault(); pick(v); } }, el('span', { class: 'combo-t' }, txt), el('span', { class: 'combo-check', 'aria-hidden': 'true' }))) : [el('div', { class: 'combo-none' }, 'No match')]),
       ...(shown.length > MAX ? [el('div', { class: 'combo-none' }, `${fmt.n(shown.length - MAX)} more: type to narrow`)] : []));
@@ -675,23 +675,37 @@ function todaySelection() {
   const rows = SKUS.filter((s) => inSel(s));
   const rev = d3.sum(rows, (s) => s.rev), gp = d3.sum(rows, (s) => s.rev * (s.m_now || 0) / 100);
   const below = rows.filter((s) => s.m_now != null && s.m_now < 0).length;
-  const crBox = el('div', { style: 'min-width:0' });
-  loadCR().then((cr) => { if (!cr) return;
+  const crBox = el('div', { style: 'min-width:0' }), kp = el('div', { class: 'kpis' }), crCount = el('span', { class: 'ptab-n' }, '…');
+  let crK = null, tab = store.get('todaytab', 'list');
+  loadCR().then((cr) => { if (!cr) { crBox.append(el('section', { class: 'card' }, el('p', { class: 'note' }, 'No import cost report loaded (run scripts/import_cost_report.py).'))); crCount.textContent = '0'; return; }
     const rs = rows.filter((s) => cr.by.has(s.code)).sort((a, b) => b.rev - a.rev).map((s) => cr.by.get(s.code));
     const out = rows.length - rs.length;
     const sec = el('section', { class: 'card xr-card' }), view = xrView(sec);
     const tbl = el('div', {}), bar = el('div', { class: 'xr-bar' });
     const toggle = (key, label) => el('button', { class: 'chip', 'aria-pressed': String(!!CRV[key]), onclick: () => { CRV[key] = !CRV[key]; store.set('crview', CRV); draw(); } }, label);
     function draw() {
-      bar.replaceChildren(el('div', { class: 'xr-top' }, el('div', { class: 'chips' }, el('button', { class: 'chip', 'aria-pressed': 'true', disabled: true }, 'Fresmart (ZCDC)'), toggle('sak', '+ Sakidila (VNCS)')), rs.length ? view.btns : null));
+      const sakStore = el('label', { class: 'sak-store' }, 'Sakidila store', combo({ opts: [], value: '', all: 'All Sakidila stores · wholesale price', label: 'Sakidila store', empty: 'Store list not connected yet', onPick: () => {} }));
+      bar.replaceChildren(el('div', { class: 'xr-top' }, el('div', { class: 'xr-left' }, el('div', { class: 'chips' }, el('button', { class: 'chip', 'aria-pressed': 'true', disabled: true }, 'Fresmart (ZCDC)'), toggle('sak', '+ Sakidila (VNCS)')), sakStore), rs.length ? view.btns : null),
+        el('p', { class: 'note', style: 'margin:0' }, `Sakidila prices are the wholesale (VNCS) prices from ${cr.source}, ${cr.file_date}: one price per article. Store-by-store Sakidila prices will show here once the Sakidila store data is connected.`));
       tbl.replaceChildren(rs.length ? crTable(rs) : el('p', { class: 'note' }, 'None of these articles is in the report.'));
       xrTopScroll(tbl);
     }
     draw();
-    sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Import cost report'))),
+    sec.append(el('div', { class: 'card-head' }, el('div', {}, el('h2', {}, 'Import cost report'), el('p', { class: 'sub' }, `Fresmart (ZCDC) against Sakidila wholesale (VNCS), as in the report. Click a row for the article.`))),
       bar, tbl);
     view.apply();
-    crBox.append(sec); });
+    crBox.append(sec);
+    const num = (r, k) => typeof r[k] === 'number' ? r[k] : null, avg = (k) => { const v = rs.map((r) => num(r, k)).filter((x) => x != null); return v.length ? d3.mean(v) * 100 : null; };
+    const act = rs.filter((r) => { const a = String(r['ACTION \n'] || '').trim().toUpperCase(); return a && a !== '-' && !/NO ACTION/.test(a); }).length;
+    const nost = rs.filter((r) => /NO STOCK/i.test(String(r['ZNCS\nSTK REMARK'] || ''))).length;
+    const zg = avg('ZCDC\nGP%'), vg = avg('VNCS\nGP%');
+    crK = [kpi('Articles in the report', fmt.n(rs.length), `of ${fmt.n(rows.length)} selected${out ? ` · ${fmt.n(out)} not in it` : ''}`),
+      kpi('Need action', fmt.n(act), 'as flagged in the report', act ? 'down' : ''),
+      kpi('Fresmart GP%', zg == null ? '–' : fmt.pct(zg, 1, false), 'average, ZCDC'),
+      kpi('Sakidila GP%', vg == null ? '–' : fmt.pct(vg, 1, false), 'average, VNCS wholesale'),
+      kpi('No stock at Fresmart', fmt.n(nost), 'stock remark NO STOCK', nost ? 'down' : '')];
+    crCount.textContent = fmt.n(rs.length);
+    if (tab === 'cr') kp.replaceChildren(...crK); });
   const where = [SEL.group, SEL.sub, SEL.sd].filter(Boolean).join(' › ') || 'all groups';
   const setName = (SETS.find(([k]) => k === SETK) || [, 'All articles'])[1];
   const st = SEL.store, stRow = (r) => storeRow(r, st);
@@ -715,8 +729,23 @@ function todaySelection() {
   const list = rows.length ? card('All articles', `${fmt.n(rows.length)} articles in ${setName} · ${where} · revenue ${fmt.usd(rev)}, gross profit ${fmt.usd(gp)}${below ? ` · ${fmt.n(below)} below cost` : ''}. Click an article for its detail.`,
     listBody)
     : el('section', { class: 'card' }, el('p', { class: 'empty' }, `No articles in ${setName} for ${where}. Pick another group, or change the set at the top left.`));
-  return el('div', { style: 'display:grid;gap:18px' },
-    list, rows.length ? crBox : null);
+  if (!rows.length) return list;
+  const listK = [kpi('Articles', fmt.n(rows.length), `${setName} · ${where}`),
+    kpi('Revenue, 52 wk', fmt.usd(rev), 'sales with IVA'),
+    kpi('Gross profit after IVA', fmt.usd(gp), rev ? `margin ${fmt.pct(gp / rev * 100, 1, false)}` : ''),
+    kpi('Below cost', fmt.n(below), 'margin after IVA under 0', below ? 'down' : ''),
+    kpi('Not on shelf', fmt.n(rows.filter((r) => !r.shelf).length), 'no stock or not sold lately', rows.some((r) => !r.shelf) ? 'down' : '')];
+  const tabBtn = (k, ic, label, n) => el('button', { class: 'ptab', role: 'tab', 'aria-selected': String(tab === k), onclick: () => show(k) }, el('span', { class: 'ptab-ic' }, svgIcon(ic)), el('span', {}, label), n);
+  const tabs = el('div', { class: 'ptabs', role: 'tablist', 'aria-label': 'Today’s price view' });
+  const pane = el('div', { style: 'min-width:0' });
+  function show(k) {
+    tab = k; store.set('todaytab', k);
+    tabs.replaceChildren(tabBtn('list', 'grid', 'Articles', el('span', { class: 'ptab-n' }, fmt.n(rows.length))), tabBtn('cr', 'book', 'Import cost report', crCount));
+    pane.replaceChildren(k === 'cr' ? crBox : list);
+    kp.replaceChildren(...(k === 'cr' ? (crK || [kpi('Import cost report', '…', 'loading')]) : listK));
+  }
+  show(tab);
+  return el('div', { style: 'display:grid;gap:18px' }, tabs, kp, pane);
 }
 
 // ---------------------------------------------------------------- 3. Competitor prices
